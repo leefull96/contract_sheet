@@ -11,9 +11,9 @@
 1. GitHub 에서 저장소 **contract_sheet** 생성 (Public)
 2. 이 폴더의 파일 **전부**(`data.json` 포함)를 업로드 (Add file → Upload files)
 3. **Settings → Pages → Branch: main / (root)** → Save
-4. 1~2분 뒤 `https://leefull.github.io/contract_sheet/` 접속
+4. 1~2분 뒤 `https://leefull96.github.io/contract_sheet/` 접속
 
-계정명/저장소 이름이 다르면 `config.js` 를 수정하세요.
+계정명(leefull96)/저장소 이름이 다르면 `config.js` 를 수정하세요.
 
 ## 2. 수정 모드 켜기 (처음 한 번, 내 PC에서)
 1. GitHub 우측 상단 프로필 → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**
