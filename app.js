@@ -43,13 +43,21 @@ let editing = null;                   // {id,r,c,k,orig}
 let filters = {}, search = "", sortK = null, sortDir = 1, showFilters = false, showHidden = false;
 let gridActive = false, dirty = false, undoStack = [], pendingFocusId = null, popIdx = -1, ready = false;
 let body = null;
-let tagCols = new Set(), clip = null, pasteFlag = null;
+let clip = null, pasteFlag = null;
+const savedPos = {};      // 탭별 스크롤/선택 위치 기억
+let pendingRestore = null;
 const PAD = 60; // 맨 아래에 항상 남겨 두는 빈 행 수 (붙여넣기/입력용)
 const TAGS = {
   a: { name: "용돈", bg: "#0b5394", fg: "#fff" },
   b: { name: "잔금", bg: "#000000", fg: "#fff" },
   r: { name: "환불", bg: "#ff0000", fg: "#000" },
+  p: { name: "선지급", bg: "#ff9900", fg: "#000" },
 };
+// 셀 단위 서식: 행 데이터에 "_s:<열키>" = a/b/r/p 로 저장. 용돈·잔금·환불은 계약상세정보/검수 열만, 선지급은 담당자 열만.
+const SK = "_s:";
+const GROUPS_OK = new Set(["계약상세정보", "검수"]);
+// 환불(r)은 행 전체(_c="r"), 용돈·잔금은 셀 단위.
+const tagOk = (tag, col) => !tag || (tag === "p" ? col.label === "담당자" : tag !== "r" && GROUPS_OK.has(col.group));
 const padOn = () => canEdit() && !search.trim() && !Object.values(filters).some(Boolean) && !sortK;
 const nRows = () => view.length + (padOn() ? PAD : 0);
 const isVirtual = (id) => typeof id === "string" && id.startsWith("v:");
@@ -92,14 +100,16 @@ function buildTabs() {
 $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) openSheet(+b.dataset.i); });
 
 function openSheet(i) {
-  if (editing) cancelEdit();
+  if (editing) commitEdit();
+  if (ready && body) savedPos[S.id] = { top: grid.scrollTop, left: grid.scrollLeft, sel: sel && { ...sel } };
   if (unsub) unsub();
-  S = SHEETS[i]; sel = null; filters = {}; search = ""; sortK = null; undoStack = []; ready = false;
+  S = SHEETS[i]; sel = null; filters = {}; pendingRestore = savedPos[S.id] || null; search = ""; sortK = null; undoStack = []; ready = false;
   $("#q").value = ""; rowMap = new Map(); allRows = []; view = [];
   [...$("#tabs").children].forEach((b, j) => b.classList.toggle("on", j === i));
   const note = (S.note || "").replace(/\s*\n\s*/g, " ");
   $("#note").textContent = note; $("#note").title = S.note || "";
   setSync(false, "불러오는 중…");
+  grid.scrollTop = 0; grid.scrollLeft = 0;
   layout();
   unsub = be.subscribe(S.id, onData);
 }
@@ -114,6 +124,12 @@ function onData(map, err) {
     return { id, d, s: s.toLowerCase() };
   }).sort((a, b) => (a.d._o || 0) - (b.d._o || 0));
   refreshView();
+  if (pendingRestore) {   // 탭을 다시 열었을 때 이전 스크롤/선택 위치로 복원
+    const p = pendingRestore; pendingRestore = null;
+    if (p.sel) sel = { ...p.sel, ar: Math.min(p.sel.ar, nRows() - 1), fr: Math.min(p.sel.fr, nRows() - 1) };
+    grid.scrollTop = p.top; grid.scrollLeft = p.left;
+    renderRows();
+  }
   if (!$("#sync").classList.contains("pending")) setSync(false);
 }
 
@@ -167,8 +183,6 @@ function layout() {
   for (const c of vcols) { offs.push(x); x += c.w; }
   totalW = x;
   headH = GH + CH + (showFilters ? FH : 0);
-  const ti = S.cols.findIndex((c) => c.label === "계약분류"), te = S.cols.findIndex((c) => c.label === "영업콜");
-  tagCols = new Set(ti >= 0 && te >= ti ? S.cols.slice(ti, te + 1).map((c) => c.k) : []);
   const segs = [];
   vcols.forEach((c, i) => {
     const l = segs[segs.length - 1];
@@ -197,9 +211,11 @@ function layout() {
     });
     h += "</div>";
   }
+  const keepT = grid.scrollTop, keepL = grid.scrollLeft;
   grid.innerHTML = `<div id="gin" style="width:${totalW}px"><div class="hdr">${h}</div><div id="body" style="height:${nRows() * ROWH}px"></div></div>`;
   body = $("#body");
   updateFoot();
+  grid.scrollTop = keepT; grid.scrollLeft = keepL;
   renderRows();
 }
 
@@ -227,7 +243,7 @@ function renderRows() {
   const rg = selRange(), ed = canEdit();
   let h = "";
   for (let r = first; r <= last; r++) {
-    const row = rowAt(r), tag = TAGS[row.d._c];
+    const row = rowAt(r);
     const inRows = rg && r >= rg.r1 && r <= rg.r2;
     const wholeRow = inRows && rg.c1 === 0 && rg.c2 === vcols.length - 1;
     h += `<div class="row${r % 2 ? " alt" : ""}" style="top:${r * ROWH}px;width:${totalW}px"><div class="cell rn f${wholeRow ? " rs" : ""}" data-rn="${r}" style="left:0;width:${RN}px${r >= view.length ? ";color:#c3cad2" : ""}">${r + 1}</div>`;
@@ -242,10 +258,8 @@ function renderRows() {
       if (active) cls += " sel";
       if (col.type === "select" && ed && !v) cls += " caret";
       let paint = col.bg ? `background:${col.bg};` : "";
-      if (tag) {
-        if (row.d._c === "r") paint = `background:${tag.bg};color:#000;font-weight:700;`;
-        else if (tagCols.has(col.k) || (row.d._c === "b" && col.label === "담당자")) paint = `background:${tag.bg};color:${tag.fg};font-weight:700;`;
-      }
+      const tag = row.d._c === "r" ? TAGS.r : TAGS[row.d[SK + col.k]];
+      if (tag && (row.d._c === "r" || tagOk(row.d[SK + col.k], col))) paint = `background:${tag.bg};color:${tag.fg};font-weight:700;`;
       const style = `width:${col.w}px;${paint}${c < frozenN ? `left:${offs[c]}px` : ""}`;
       const inner = active && ed ? `${esc(display(col, v))}<input class="ed ghost" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="셀 입력">` : esc(display(col, v));
       h += `<div class="${cls}" data-r="${r}" data-c="${c}" style="${style}">${inner}</div>`;
@@ -446,20 +460,30 @@ function fillSel(dir) {
   if (dir === "down") {
     let from = rg.r1; const to = rg.r2;
     if (rg.r1 === rg.r2) { if (rg.r1 === 0) return; from = rg.r1 - 1; }
-    for (let c = rg.c1; c <= rg.c2; c++) { const v = rowAt(from).d[vcols[c].k] ?? ""; for (let r = from + 1; r <= Math.max(to, from + 1); r++) ops.push({ id: rowAt(r).id, k: vcols[c].k, v }); }
+    for (let c = rg.c1; c <= rg.c2; c++) { const sd = rowAt(from).d, v = sd[vcols[c].k] ?? "", st = sd[SK + vcols[c].k] ?? ""; for (let r = from + 1; r <= Math.max(to, from + 1); r++) { if (c === rg.c1) ops.push({ id: rowAt(r).id, k: "_c", v: sd._c ?? "" }); ops.push({ id: rowAt(r).id, k: vcols[c].k, v }); ops.push({ id: rowAt(r).id, k: SK + vcols[c].k, v: st }); } }
   } else {
     let from = rg.c1; const to = rg.c2;
     if (rg.c1 === rg.c2) { if (rg.c1 === 0) return; from = rg.c1 - 1; }
-    for (let r = rg.r1; r <= rg.r2; r++) { const row = rowAt(r), v = row.d[vcols[from].k] ?? ""; for (let c = from + 1; c <= Math.max(to, from + 1); c++) ops.push({ id: row.id, k: vcols[c].k, v }); }
+    for (let r = rg.r1; r <= rg.r2; r++) { const row = rowAt(r), v = row.d[vcols[from].k] ?? "", st = row.d[SK + vcols[from].k] ?? ""; for (let c = from + 1; c <= Math.max(to, from + 1); c++) { ops.push({ id: row.id, k: vcols[c].k, v }); ops.push({ id: row.id, k: SK + vcols[c].k, v: tagOk(st, vcols[c]) ? st : "" }); } }
   }
   doWrite(ops);
 }
 function applyTag(tag) {
   if (!canEdit()) return;
-  if (!sel) return toast("색을 지정할 행을 먼저 선택하세요. (왼쪽 행 번호를 클릭)");
+  if (!sel) return toast("색을 넣을 셀을 먼저 선택하세요.");
   const rg = selRange(), ops = [];
-  for (let r = rg.r1; r <= Math.min(rg.r2, view.length - 1); r++) ops.push({ id: view[r].id, k: "_c", v: tag });
-  if (!ops.length) return toast("데이터가 있는 행을 선택하세요.");
+  for (let r = rg.r1; r <= Math.min(rg.r2, view.length - 1); r++) {
+    const row = view[r];
+    if (tag === "r") { if (row.d._c !== "r") ops.push({ id: row.id, k: "_c", v: "r" }); continue; }   // 환불: 행 전체
+    if (tag === "" && row.d._c) ops.push({ id: row.id, k: "_c", v: "" });
+    for (let c = rg.c1; c <= rg.c2; c++) {
+      const col = vcols[c], key = SK + col.k, cur = row.d[key] ?? "";
+      if (tag === "") { if (cur) ops.push({ id: row.id, k: key, v: "" }); continue; }
+      if (!tagOk(tag, col)) continue;
+      if (cur !== tag) ops.push({ id: row.id, k: key, v: tag });
+    }
+  }
+  if (!ops.length) return toast(tag === "p" ? "선지급(주황)은 '담당자' 열의 셀에만 넣을 수 있습니다." : tag ? "용돈·잔금 색은 '계약상세정보' / '검수' 열의 셀에만 넣을 수 있습니다." : "해제할 색이 없습니다.");
   doWrite(ops); gridActive = true; renderRows();
 }
 document.querySelectorAll(".chip").forEach((b) => {
@@ -510,17 +534,18 @@ function parseTSV(t) {
 }
 document.addEventListener("copy", (e) => {
   if (!gridActive || editing || !sel) return;
-  const rg = selRange(), lines = [], tags = [];
+  const rg = selRange(), lines = [], styles = [], rowTags = [], whole = rg.c1 === 0 && rg.c2 === vcols.length - 1;
   for (let r = rg.r1; r <= rg.r2; r++) {
-    const cells = [], row = rowAt(r);
+    const cells = [], row = rowAt(r), st = [];
     for (let c = rg.c1; c <= rg.c2; c++) {
+      st.push(row.d[SK + vcols[c].k] || "");
       const t = rawText(row.d[vcols[c].k]);
       cells.push(/[\t\n"]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t);
     }
-    lines.push(cells.join("\t")); tags.push(row.d._c || "");
+    lines.push(cells.join("\t")); styles.push(st); rowTags.push(row.d._c || "");
   }
   const text = lines.join("\n");
-  clip = { text, tags };           // 이 사이트 안에서 복사한 경우 행 색상(서식)도 함께 붙여넣기 위해 기억
+  clip = { text, styles, rowTags: whole ? rowTags : null };         // 이 사이트 안에서 복사한 경우 셀 색상(서식)도 함께 붙여넣기 위해 기억
   e.clipboardData.setData("text/plain", text);
   e.preventDefault();
 });
@@ -531,11 +556,11 @@ document.addEventListener("paste", (e) => {
   const mode = pasteFlag || "all"; pasteFlag = null;
   doPaste(e.clipboardData.getData("text/plain"), mode);
 });
-// mode: all(값+행 색상, 이 사이트에서 복사한 경우) / values(값만) / format(행 색상만)
+// mode: all(값+셀 색상, 이 사이트에서 복사한 경우) / values(값만) / format(셀 색상만)
 async function doPaste(text, mode = "all") {
   if (!canEdit() || !sel) return;
   const useClip = !!clip && norm(clip.text) === norm(text);
-  if (mode === "format" && !useClip) return toast("서식(행 색상)은 이 사이트 안에서 복사한 내용만 붙여넣을 수 있습니다.");
+  if (mode === "format" && !useClip) return toast("서식(셀 색상)은 이 사이트 안에서 복사한 내용만 붙여넣을 수 있습니다.");
   const rg = selRange(), ops = [];
   const m = parseTSV(text);
   if (mode !== "format") {
@@ -550,8 +575,15 @@ async function doPaste(text, mode = "all") {
     }
   }
   if (mode !== "values" && useClip) {
-    const n = clip.tags.length === 1 ? Math.max(1, rg.r2 - rg.r1 + 1) : clip.tags.length;
-    for (let i = 0; i < n; i++) ops.push({ id: rowAt(rg.r1 + i).id, k: "_c", v: clip.tags.length === 1 ? clip.tags[0] : clip.tags[i] });
+    if (clip.rowTags) clip.rowTags.forEach((t, i) => ops.push({ id: rowAt(rg.r1 + i).id, k: "_c", v: t }));   // 행 전체를 복사한 경우 환불(행 색)도 함께
+    const cs = clip.styles, h = cs.length, w = cs[0].length;
+    const fillAll = h === 1 && w === 1 && (rg.r2 > rg.r1 || rg.c2 > rg.c1);
+    const H = fillAll ? rg.r2 - rg.r1 + 1 : h, W = fillAll ? rg.c2 - rg.c1 + 1 : w;
+    for (let i = 0; i < H; i++) for (let j = 0; j < W; j++) {
+      const c = rg.c1 + j; if (c >= vcols.length) continue;
+      const t = fillAll ? cs[0][0] : cs[i][j];
+      ops.push({ id: rowAt(rg.r1 + i).id, k: SK + vcols[c].k, v: tagOk(t, vcols[c]) ? t : "" });
+    }
   }
   const nv = new Set(ops.filter((o) => isVirtual(o.id)).map((o) => o.id)).size;
   if (ops.length > 60 && !confirm(`붙여넣기: 셀 ${ops.length}개를 입력합니다${nv ? ` (새 행 ${nv}개 추가)` : ""}. 진행할까요?`)) return;
@@ -561,8 +593,8 @@ function dlgPasteSpecial() {
   openDlg(`<h2>선택하여 붙여넣기</h2>
     <p class="muted" style="margin:0">클립보드에 복사한 내용을 선택한 셀부터 붙여넣습니다.</p>
     <button type="button" class="btn" data-ps="values">값만 붙여넣기 <span class="muted">(Ctrl+Shift+V)</span></button>
-    <button type="button" class="btn" data-ps="all">값 + 행 색상 붙여넣기 <span class="muted">(Ctrl+V)</span></button>
-    <button type="button" class="btn" data-ps="format">행 색상(서식)만 붙여넣기</button>
+    <button type="button" class="btn" data-ps="all">값 + 셀 색상 붙여넣기 <span class="muted">(Ctrl+V)</span></button>
+    <button type="button" class="btn" data-ps="format">셀 색상(서식)만 붙여넣기</button>
     <div class="err" id="pserr"></div>${actions()}`);
   dlgBody.querySelectorAll("[data-ps]").forEach((b) => (b.onclick = async () => {
     try { const t = await navigator.clipboard.readText(); dlg.close(); gridActive = true; await doPaste(t, b.dataset.ps); renderRows(); }
