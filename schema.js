@@ -72,6 +72,16 @@ export const SHEETS = [
     "w": 72
    },
    {
+    "k": "I",
+    "i": 8,
+    "label": "I열",
+    "group": "매출",
+    "type": "text",
+    "w": 84,
+    "hidden": true,
+    "color": "#D9EAD3"
+   },
+   {
     "k": "J",
     "i": 9,
     "label": "입금금액",
@@ -244,6 +254,16 @@ export const SHEETS = [
     "sum": true
    },
    {
+    "k": "Z",
+    "i": 25,
+    "label": "Z열",
+    "group": "검수",
+    "type": "text",
+    "w": 84,
+    "hidden": true,
+    "color": "#D9D9D9"
+   },
+   {
     "k": "AA",
     "i": 26,
     "label": "비고",
@@ -396,6 +416,16 @@ export const SHEETS = [
     "type": "text",
     "color": "#D9EAD3",
     "w": 72
+   },
+   {
+    "k": "I",
+    "i": 8,
+    "label": "I열",
+    "group": "매출",
+    "type": "text",
+    "w": 84,
+    "hidden": true,
+    "color": "#D9EAD3"
    },
    {
     "k": "J",
@@ -566,6 +596,16 @@ export const SHEETS = [
     "w": 68,
     "bg": "#FFF2CC",
     "sum": true
+   },
+   {
+    "k": "Z",
+    "i": 25,
+    "label": "Z열",
+    "group": "검수",
+    "type": "text",
+    "w": 84,
+    "hidden": true,
+    "color": "#D9D9D9"
    },
    {
     "k": "AA",
@@ -745,6 +785,17 @@ export const SHEETS = [
     "type": "text",
     "color": "#D9EAD3",
     "w": 69
+   },
+   {
+    "k": "I",
+    "i": 8,
+    "label": "I열",
+    "group": "매출",
+    "type": "number",
+    "w": 84,
+    "hidden": true,
+    "color": "#D9EAD3",
+    "comma": true
    },
    {
     "k": "J",
