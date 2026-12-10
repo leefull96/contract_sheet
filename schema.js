@@ -107,7 +107,8 @@ export const SHEETS = [
     "group": "계약상세정보",
     "type": "text",
     "color": "#FCE5CD",
-    "w": 64
+    "w": 64,
+    "bg": "#FCE5CD"
    },
    {
     "k": "N",
@@ -117,7 +118,8 @@ export const SHEETS = [
     "type": "number",
     "color": "#FCE5CD",
     "comma": true,
-    "w": 75
+    "w": 75,
+    "bg": "#FCE5CD"
    },
    {
     "k": "O",
@@ -128,6 +130,7 @@ export const SHEETS = [
     "color": "#FCE5CD",
     "comma": true,
     "w": 94,
+    "bg": "#FCE5CD",
     "hidden": true
    },
    {
@@ -139,6 +142,7 @@ export const SHEETS = [
     "color": "#FCE5CD",
     "fmt": "md",
     "w": 94,
+    "bg": "#FCE5CD",
     "hidden": true
    },
    {
@@ -148,7 +152,8 @@ export const SHEETS = [
     "group": "계약상세정보",
     "type": "text",
     "color": "#FCE5CD",
-    "w": 101
+    "w": 101,
+    "bg": "#FCE5CD"
    },
    {
     "k": "R",
@@ -158,7 +163,8 @@ export const SHEETS = [
     "type": "number",
     "color": "#FCE5CD",
     "comma": false,
-    "w": 122
+    "w": 122,
+    "bg": "#FCE5CD"
    },
    {
     "k": "S",
@@ -167,7 +173,8 @@ export const SHEETS = [
     "group": "계약상세정보",
     "type": "text",
     "color": "#FCE5CD",
-    "w": 64
+    "w": 64,
+    "bg": "#FCE5CD"
    },
    {
     "k": "T",
@@ -177,7 +184,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#FFF2CC",
     "fmt": "md",
-    "w": 75
+    "w": 75,
+    "bg": "#FFF2CC"
    },
    {
     "k": "U",
@@ -187,7 +195,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#FFD966",
     "fmt": "md",
-    "w": 68
+    "w": 68,
+    "bg": "#FFD966"
    },
    {
     "k": "V",
@@ -197,7 +206,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#FFF2CC",
     "fmt": "ymd",
-    "w": 68
+    "w": 68,
+    "bg": "#FFF2CC"
    },
    {
     "k": "W",
@@ -207,7 +217,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#FFF2CC",
     "fmt": "ymd",
-    "w": 68
+    "w": 68,
+    "bg": "#FFF2CC"
    },
    {
     "k": "X",
@@ -217,7 +228,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#FFF2CC",
     "fmt": "ymd",
-    "w": 76
+    "w": 76,
+    "bg": "#FFF2CC"
    },
    {
     "k": "Y",
@@ -228,6 +240,7 @@ export const SHEETS = [
     "color": "#FFF2CC",
     "comma": true,
     "w": 68,
+    "bg": "#FFF2CC",
     "sum": true
    },
    {
@@ -237,7 +250,8 @@ export const SHEETS = [
     "group": "비고",
     "type": "text",
     "color": "#D9D9D9",
-    "w": 380
+    "w": 380,
+    "bg": "#D9D9D9"
    },
    {
     "k": "AB",
@@ -250,7 +264,8 @@ export const SHEETS = [
      "실시간",
      "구디비"
     ],
-    "w": 83
+    "w": 83,
+    "bg": "#B6D7A8"
    },
    {
     "k": "AC",
@@ -282,7 +297,8 @@ export const SHEETS = [
      "주식차트분석",
      "젠서버"
     ],
-    "w": 83
+    "w": 83,
+    "bg": "#B6D7A8"
    },
    {
     "k": "AD",
@@ -293,6 +309,7 @@ export const SHEETS = [
     "color": "#E06666",
     "comma": true,
     "w": 77,
+    "bg": "#E06666",
     "sum": true
    },
    {
@@ -303,7 +320,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#E06666",
     "fmt": "ymd",
-    "w": 77
+    "w": 77,
+    "bg": "#E06666"
    }
   ],
   "lastRow": 1419
@@ -415,7 +433,8 @@ export const SHEETS = [
     "group": "계약상세정보",
     "type": "text",
     "color": "#FCE5CD",
-    "w": 64
+    "w": 64,
+    "bg": "#FCE5CD"
    },
    {
     "k": "N",
@@ -425,7 +444,8 @@ export const SHEETS = [
     "type": "number",
     "color": "#FCE5CD",
     "comma": true,
-    "w": 75
+    "w": 75,
+    "bg": "#FCE5CD"
    },
    {
     "k": "O",
@@ -436,6 +456,7 @@ export const SHEETS = [
     "color": "#FCE5CD",
     "comma": true,
     "w": 94,
+    "bg": "#FCE5CD",
     "hidden": true
    },
    {
@@ -447,6 +468,7 @@ export const SHEETS = [
     "color": "#FCE5CD",
     "fmt": "md",
     "w": 94,
+    "bg": "#FCE5CD",
     "hidden": true
    },
    {
@@ -456,7 +478,8 @@ export const SHEETS = [
     "group": "계약상세정보",
     "type": "text",
     "color": "#FCE5CD",
-    "w": 101
+    "w": 101,
+    "bg": "#FCE5CD"
    },
    {
     "k": "R",
@@ -465,7 +488,8 @@ export const SHEETS = [
     "group": "계약상세정보",
     "type": "text",
     "color": "#FCE5CD",
-    "w": 122
+    "w": 122,
+    "bg": "#FCE5CD"
    },
    {
     "k": "S",
@@ -474,7 +498,8 @@ export const SHEETS = [
     "group": "계약상세정보",
     "type": "text",
     "color": "#FCE5CD",
-    "w": 64
+    "w": 64,
+    "bg": "#FCE5CD"
    },
    {
     "k": "T",
@@ -484,7 +509,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#FFF2CC",
     "fmt": "md",
-    "w": 75
+    "w": 75,
+    "bg": "#FFF2CC"
    },
    {
     "k": "U",
@@ -494,7 +520,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#FFD966",
     "fmt": "md",
-    "w": 68
+    "w": 68,
+    "bg": "#FFD966"
    },
    {
     "k": "V",
@@ -504,7 +531,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#FFF2CC",
     "fmt": "md",
-    "w": 68
+    "w": 68,
+    "bg": "#FFF2CC"
    },
    {
     "k": "W",
@@ -514,7 +542,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#FFF2CC",
     "fmt": "md",
-    "w": 68
+    "w": 68,
+    "bg": "#FFF2CC"
    },
    {
     "k": "X",
@@ -523,7 +552,8 @@ export const SHEETS = [
     "group": "검수",
     "type": "text",
     "color": "#FFF2CC",
-    "w": 83
+    "w": 83,
+    "bg": "#FFF2CC"
    },
    {
     "k": "Y",
@@ -534,6 +564,7 @@ export const SHEETS = [
     "color": "#FFF2CC",
     "comma": true,
     "w": 68,
+    "bg": "#FFF2CC",
     "sum": true
    },
    {
@@ -543,7 +574,8 @@ export const SHEETS = [
     "group": "비고",
     "type": "text",
     "color": "#D9D9D9",
-    "w": 380
+    "w": 380,
+    "bg": "#D9D9D9"
    },
    {
     "k": "AB",
@@ -556,7 +588,8 @@ export const SHEETS = [
      "실시간",
      "구디비"
     ],
-    "w": 83
+    "w": 83,
+    "bg": "#B6D7A8"
    },
    {
     "k": "AC",
@@ -588,7 +621,8 @@ export const SHEETS = [
      "주식차트분석",
      "젠서버"
     ],
-    "w": 83
+    "w": 83,
+    "bg": "#B6D7A8"
    },
    {
     "k": "AD",
@@ -611,7 +645,8 @@ export const SHEETS = [
      "신성진",
      "퇴사자"
     ],
-    "w": 83
+    "w": 83,
+    "bg": "#B6D7A8"
    },
    {
     "k": "AE",
@@ -622,6 +657,7 @@ export const SHEETS = [
     "color": "#E06666",
     "comma": true,
     "w": 77,
+    "bg": "#E06666",
     "sum": true
    },
    {
@@ -632,7 +668,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#E06666",
     "fmt": "ymd",
-    "w": 77
+    "w": 77,
+    "bg": "#E06666"
    }
   ],
   "lastRow": 126
@@ -745,7 +782,8 @@ export const SHEETS = [
     "group": "계약상세정보",
     "type": "text",
     "color": "#FCE5CD",
-    "w": 66
+    "w": 66,
+    "bg": "#FCE5CD"
    },
    {
     "k": "N",
@@ -755,7 +793,8 @@ export const SHEETS = [
     "type": "number",
     "color": "#FCE5CD",
     "comma": true,
-    "w": 92
+    "w": 92,
+    "bg": "#FCE5CD"
    },
    {
     "k": "O",
@@ -766,6 +805,7 @@ export const SHEETS = [
     "color": "#FCE5CD",
     "comma": true,
     "w": 94,
+    "bg": "#FCE5CD",
     "hidden": true
    },
    {
@@ -777,6 +817,7 @@ export const SHEETS = [
     "color": "#FCE5CD",
     "fmt": "ymd",
     "w": 94,
+    "bg": "#FCE5CD",
     "hidden": true
    },
    {
@@ -786,7 +827,8 @@ export const SHEETS = [
     "group": "계약상세정보",
     "type": "text",
     "color": "#FCE5CD",
-    "w": 97
+    "w": 97,
+    "bg": "#FCE5CD"
    },
    {
     "k": "R",
@@ -796,7 +838,8 @@ export const SHEETS = [
     "type": "number",
     "color": "#FCE5CD",
     "comma": false,
-    "w": 138
+    "w": 138,
+    "bg": "#FCE5CD"
    },
    {
     "k": "S",
@@ -806,7 +849,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#FFF2CC",
     "fmt": "md",
-    "w": 85
+    "w": 85,
+    "bg": "#FFF2CC"
    },
    {
     "k": "T",
@@ -816,7 +860,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#FFD966",
     "fmt": "md",
-    "w": 85
+    "w": 85,
+    "bg": "#FFD966"
    },
    {
     "k": "U",
@@ -826,7 +871,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#FFF2CC",
     "fmt": "md",
-    "w": 85
+    "w": 85,
+    "bg": "#FFF2CC"
    },
    {
     "k": "V",
@@ -836,7 +882,8 @@ export const SHEETS = [
     "type": "date",
     "color": "#FFF2CC",
     "fmt": "md",
-    "w": 85
+    "w": 85,
+    "bg": "#FFF2CC"
    },
    {
     "k": "W",
@@ -845,7 +892,8 @@ export const SHEETS = [
     "group": "검수",
     "type": "text",
     "color": "#FFF2CC",
-    "w": 84
+    "w": 84,
+    "bg": "#FFF2CC"
    },
    {
     "k": "X",
@@ -856,6 +904,7 @@ export const SHEETS = [
     "color": "#FFF2CC",
     "comma": true,
     "w": 93,
+    "bg": "#FFF2CC",
     "sum": true
    },
    {
@@ -867,6 +916,7 @@ export const SHEETS = [
     "color": "#FFF2CC",
     "comma": true,
     "w": 77,
+    "bg": "#FFF2CC",
     "sum": true
    },
    {
@@ -876,7 +926,8 @@ export const SHEETS = [
     "group": "비고",
     "type": "text",
     "color": "#D9D9D9",
-    "w": 347
+    "w": 347,
+    "bg": "#D9D9D9"
    }
   ],
   "lastRow": 31

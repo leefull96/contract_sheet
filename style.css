@@ -66,7 +66,7 @@ body:not(.admin) .admin-only{display:none!important}
 .cell.num{text-align:right;font-variant-numeric:tabular-nums}
 .cell.neg{color:#d32f2f}
 .cell.rng{background:#e8f0fe!important}
-.cell.sel{outline:2px solid var(--accent);outline-offset:-2px;position:relative;z-index:12;background:#fff!important}
+.cell.sel{outline:2px solid var(--accent);outline-offset:-2px;position:relative;z-index:12}
 .cell.sel.f{position:sticky;z-index:14}
 .cell.sel.edit{overflow:visible}
 .cell.caret::after{content:"▾";position:absolute;right:4px;color:#9aa5b1;font-size:10px}
@@ -90,3 +90,11 @@ table.t th{color:var(--muted);font-weight:600}
 .row2 .full{grid-column:1/-1}
 .badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;background:#eef1f4}
 @media (max-width:900px){.brand{display:none}.search{width:160px}.note{display:none}.who{display:none}}
+
+/* 입력 칸: 선택만 된 상태(ghost)에서는 셀 내용이 그대로 보이고, 입력/편집 중(live)에만 흰 입력창으로 보임 */
+.cell input.ed.ghost{background:transparent;border:0;color:transparent;caret-color:transparent;padding:0;outline:none}
+.cell input.ed.live{background:#fff;color:var(--ink);border:2px solid var(--accent);padding:0 5px;font-weight:400;caret-color:auto}
+.legend{display:inline-flex;gap:4px}
+.chip{font:inherit;font-size:11px;font-weight:700;border:1px solid #9aa5b1;border-radius:5px;padding:4px 10px;cursor:pointer}
+.chip:hover{filter:brightness(1.2)}
+body.viewer .chip{cursor:default;pointer-events:none}
