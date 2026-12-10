@@ -14,6 +14,7 @@
 4. 1~2분 뒤 `https://leefull96.github.io/contract_sheet/` 접속
 
 계정명(leefull96)/저장소 이름이 다르면 `config.js` 를 수정하세요.
+`data.json` 위치는 사이트 주소 기준으로 자동 계산되므로, 파일을 저장소 맨 위에 올리든 하위 폴더에 올리든 상관없습니다.
 
 ## 2. 수정 모드 켜기 (처음 한 번, 내 PC에서)
 1. GitHub 우측 상단 프로필 → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**

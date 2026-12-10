@@ -4,7 +4,16 @@ import { SHEETS } from "./schema.js";
 import { rowId, seqOf } from "./ids.js";
 
 const TK = "contract_sheet_gh_token";
-const API = `https://api.github.com/repos/${REPO.owner}/${REPO.repo}/contents/${REPO.path}`;
+// data.json 의 저장소 내 경로: 사이트 주소에서 자동 계산 (하위 폴더에 올려도 동작). config.js 의 path 로 직접 지정도 가능.
+function dataPath() {
+  if (REPO.path) return REPO.path;
+  const segs = location.pathname.split("/").filter(Boolean);
+  if (segs[0] === REPO.repo) segs.shift();
+  if (segs.length && /\.html?$/i.test(segs[segs.length - 1])) segs.pop();
+  return [...segs, "data.json"].join("/");
+}
+const API = `https://api.github.com/repos/${REPO.owner}/${REPO.repo}/contents/${dataPath().split("/").map(encodeURIComponent).join("/")}`;
+const REF = REPO.branch ? `?ref=${encodeURIComponent(REPO.branch)}` : "";
 const lsGet = () => { try { return localStorage.getItem(TK) || ""; } catch { return ""; } };
 const lsSet = (v) => { try { v ? localStorage.setItem(TK, v) : localStorage.removeItem(TK); } catch {} };
 
@@ -21,7 +30,7 @@ function serialize(data, updatedAt) {
 }
 
 export async function createBackend() {
-  let token = lsGet(), sha = null, updatedAt = "", dirty = false;
+  let token = lsGet(), sha = null, updatedAt = "", dirty = false, loadFailed = false;
   const maps = {}, subs = {};
   let pendingCb = () => {};
   const setDirty = (v) => { dirty = v; pendingCb(v); };
@@ -43,28 +52,34 @@ export async function createBackend() {
     isDirty: () => dirty,
     updatedText: () => (updatedAt ? new Date(updatedAt).toLocaleString("ko-KR", { hour12: false }) : "-"),
     onPending: (cb) => (pendingCb = cb),
-    onAuth(cb) { setTimeout(() => cb({ uid: "local", name: token ? "수정 모드" : "조회 전용", role: token ? "admin" : "viewer" }), 0); },
+    onAuth(cb) { setTimeout(() => cb({ uid: "local", name: token ? "수정 모드" : "조회 전용", role: token && !loadFailed ? "admin" : "viewer" }), 0); },
 
     // 최신 데이터 읽기: 수정 모드는 GitHub API(항상 최신), 조회는 Pages 의 data.json
     async load() {
-      if (token) {
-        const meta = await fetch(`${API}?ref=${REPO.branch}`, { headers: authH("application/vnd.github+json") });
-        if (meta.status === 401 || meta.status === 403) throw new Error("토큰이 올바르지 않거나 권한이 없습니다. 수정 모드를 다시 켜 주세요.");
-        if (meta.status === 404) { sha = null; ingest({}); return; }
-        if (!meta.ok) throw new Error("GitHub 응답 오류 (" + meta.status + ")");
-        sha = (await meta.json()).sha;
-        const raw = await fetch(`${API}?ref=${REPO.branch}`, { headers: authH("application/vnd.github.raw+json") });
-        if (!raw.ok) throw new Error("data.json 을 읽지 못했습니다 (" + raw.status + ")");
-        ingest(JSON.parse(await raw.text()));
-      } else {
-        const r = await fetch("data.json?t=" + Date.now(), { cache: "no-store" });
-        if (!r.ok) throw new Error("data.json 을 불러오지 못했습니다 (" + r.status + ")");
-        ingest(await r.json());
+      try {
+        if (token) {
+          const meta = await fetch(API + REF, { headers: authH("application/vnd.github+json") });
+          if (meta.status === 401 || meta.status === 403) throw new Error("토큰이 올바르지 않거나 권한이 없습니다. 수정 모드를 다시 켜 주세요.");
+          if (meta.status === 404) throw new Error(`저장소(${REPO.owner}/${REPO.repo})에서 ${dataPath()} 파일을 찾지 못했습니다. 파일 위치/브랜치를 확인하세요. (기존 데이터는 그대로이며, 안전을 위해 수정 모드를 막았습니다)`);
+          if (!meta.ok) throw new Error("GitHub 응답 오류 (" + meta.status + ")");
+          sha = (await meta.json()).sha;
+          const raw = await fetch(API + REF, { headers: authH("application/vnd.github.raw+json") });
+          if (!raw.ok) throw new Error("data.json 을 읽지 못했습니다 (" + raw.status + ")");
+          ingest(JSON.parse(await raw.text()));
+        } else {
+          const r = await fetch("data.json?t=" + Date.now(), { cache: "no-store" });
+          if (!r.ok) throw new Error("data.json 을 불러오지 못했습니다 (" + r.status + ")");
+          ingest(await r.json());
+        }
+      } catch (e) {
+        loadFailed = true;
+        for (const s of SHEETS) maps[s.id] = maps[s.id] || new Map();
+        throw e;
       }
     },
 
     async save() {
-      if (!token) throw new Error("수정 모드가 아닙니다.");
+      if (!token || loadFailed || !sha) throw new Error("저장할 수 없는 상태입니다. 새로고침 후 다시 시도하세요.");
       const now = new Date();
       const out = {};
       for (const s of SHEETS)
@@ -73,8 +88,9 @@ export async function createBackend() {
       const pad = (n) => String(n).padStart(2, "0");
       const body = {
         message: `데이터 수정 ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
-        content: toB64(serialize(out, stamp)), branch: REPO.branch,
+        content: toB64(serialize(out, stamp)),
       };
+      if (REPO.branch) body.branch = REPO.branch;
       if (sha) body.sha = sha;
       const r = await fetch(API, { method: "PUT", headers: { ...authH("application/vnd.github+json"), "Content-Type": "application/json" }, body: JSON.stringify(body) });
       if (r.status === 409 || r.status === 422) throw new Error("다른 곳에서 먼저 저장된 내용이 있습니다. 새로고침한 뒤 다시 수정해 주세요. (내 변경은 저장되지 않았습니다)");

@@ -2,6 +2,6 @@
 export const REPO = {
   owner: "leefull96",
   repo: "contract_sheet",
-  branch: "main",
-  path: "data.json",
+  branch: "",   // 비워 두면 저장소의 기본 브랜치(main/master 자동)
+  path: "",     // 비워 두면 사이트 주소 기준으로 data.json 위치를 자동 계산
 };
