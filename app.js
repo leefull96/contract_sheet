@@ -568,9 +568,12 @@ async function doPaste(text, mode = "all") {
     if (m.length === 1 && m[0].length === 1 && (rg.r2 > rg.r1 || rg.c2 > rg.c1)) {
       for (let r = rg.r1; r <= rg.r2; r++) for (let c = rg.c1; c <= rg.c2; c++) ops.push({ id: rowAt(r).id, k: vcols[c].k, v: parseInput(vcols[c], m[0][0]) });
     } else {
+      // 구글시트/엑셀에서 복사한 내용은 숨김 열(I, O, P, Z …)의 칸도 포함하므로, 숨김 열까지 포함한 전체 열 순서에 맞춰 붙입니다.
+      // 이 사이트 안에서 복사한 내용은 화면에 보이는 열 기준으로 붙입니다.
+      const cols = useClip ? vcols : S.cols, c0 = cols.findIndex((c) => c.k === vcols[rg.c1].k);
       m.forEach((line, i) => line.forEach((t, j) => {
-        const c = rg.c1 + j; if (c >= vcols.length) return;
-        ops.push({ id: rowAt(rg.r1 + i).id, k: vcols[c].k, v: parseInput(vcols[c], t) });
+        const col = cols[c0 + j]; if (!col) return;
+        ops.push({ id: rowAt(rg.r1 + i).id, k: col.k, v: parseInput(col, t) });
       }));
     }
   }
