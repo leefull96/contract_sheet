@@ -62,14 +62,25 @@ export async function createBackend() {
     async load() {
       try {
         if (token) {
-          const meta = await fetch(API + REF, { headers: authH("application/vnd.github+json") });
+          const meta = await fetch(API + REF, { headers: authH("application/vnd.github+json"), cache: "no-store" });
           if (meta.status === 401 || meta.status === 403) throw new Error("토큰이 올바르지 않거나 권한이 없습니다. 수정 모드를 다시 켜 주세요.");
           if (meta.status === 404) throw new Error(`저장소(${REPO.owner}/${REPO.repo})에서 ${dataPath()} 파일을 찾지 못했습니다. 파일 위치/브랜치를 확인하세요. (기존 데이터는 그대로이며, 안전을 위해 수정 모드를 막았습니다)`);
           if (!meta.ok) throw new Error("GitHub 응답 오류 (" + meta.status + ")");
-          sha = (await meta.json()).sha;
-          const raw = await fetch(API + REF, { headers: authH("application/vnd.github.raw+json") });
-          if (!raw.ok) throw new Error("data.json 을 읽지 못했습니다 (" + raw.status + ")");
-          ingest(JSON.parse(await raw.text()));
+          const info = await meta.json();
+          sha = info.sha;
+          let text;
+          if (info.content && info.encoding === "base64") {
+            const bin = atob(info.content);                       // 1MB 이하: 응답에 내용이 들어 있음
+            text = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+          } else {
+            const raw = await fetch(API + REF, { headers: authH("application/vnd.github.raw+json"), cache: "no-store" });
+            if (!raw.ok) throw new Error("data.json 을 읽지 못했습니다 (" + raw.status + ")");
+            text = await raw.text();
+          }
+          let json;
+          try { json = JSON.parse(text); } catch { throw new Error("data.json 형식이 올바르지 않습니다. (JSON 읽기 실패)"); }
+          if (!json || typeof json !== "object" || !json.sheets) throw new Error("data.json 에서 시트 데이터를 찾지 못했습니다. 원본 data.json 을 다시 올려 주세요.");
+          ingest(json);
         } else {
           const r = await fetch("data.json?t=" + Date.now(), { cache: "no-store" });
           if (!r.ok) throw new Error("data.json 을 불러오지 못했습니다 (" + r.status + ")");
