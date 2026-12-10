@@ -1,4 +1,4 @@
-// ?demo=admin | editor | viewer  → Firebase 없이 화면만 체험하는 모드 (가상 데이터, 저장되지 않음)
+// ?demo=admin | editor | viewer  → 화면만 체험하는 모드 (가상 데이터, 저장되지 않음)
 import { SHEETS } from "./schema.js";
 import { rowId, seqOf } from "./ids.js";
 

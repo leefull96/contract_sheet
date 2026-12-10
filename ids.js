@@ -1,4 +1,4 @@
-// 행 ID / 청크 계산 (firebase-backend, demo-backend 공용)
+// 행 ID 계산 (static-backend, demo-backend 공용)
 export const CHUNK = 50;
 export const rowId = (seq) => "r" + seq;
 export const seqOf = (id) => parseInt(id.slice(1), 10);
