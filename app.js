@@ -531,6 +531,8 @@ function toast(msg) {
 /* ───────── 저장 / 메뉴 / 대화상자 ───────── */
 async function doSave() {
   if (!STATIC || !be.isDirty()) return;
+  const was = be.loadedCount(), now = be.totalRows();
+  if (was >= 20 && now < was * 0.7 && !confirm(`전체 행 수가 ${was.toLocaleString()}행에서 ${now.toLocaleString()}행으로 크게 줄었습니다.\n\n기존 내용이 사라지는 것이 아닌지 확인하세요. 정말 저장할까요?`)) return;
   $("#bSave").disabled = true; setSync(true, "저장 중…");
   try { await be.save(); toast("저장되었습니다. 다른 사람 화면에는 1~2분 뒤 반영됩니다."); }
   catch (e) { toast(e.message); setSync(true); $("#bSave").disabled = false; }

@@ -30,13 +30,14 @@ function serialize(data, updatedAt) {
 }
 
 export async function createBackend() {
-  let token = lsGet(), sha = null, updatedAt = "", dirty = false, loadFailed = false;
+  let token = lsGet(), sha = null, updatedAt = "", dirty = false, loadFailed = false, loadedCount = 0;
   const maps = {}, subs = {};
   let pendingCb = () => {};
   const setDirty = (v) => { dirty = v; pendingCb(v); };
   const emit = (sid) => subs[sid] && subs[sid](new Map(maps[sid]));
   const authH = (accept) => ({ Authorization: `Bearer ${token}`, Accept: accept, "X-GitHub-Api-Version": "2022-11-28" });
 
+  const total = () => SHEETS.reduce((n, s) => n + (maps[s.id]?.size || 0), 0);
   function ingest(json) {
     updatedAt = json.updatedAt || "";
     for (const s of SHEETS) {
@@ -44,12 +45,15 @@ export async function createBackend() {
       (json.sheets?.[s.id] || []).forEach((d, i) => m.set(rowId(i + 1), { ...d, _o: i + 1 }));
       maps[s.id] = m;
     }
+    loadedCount = total();
   }
 
   const be = {
     mode: "github",
     hasToken: () => !!token,
     isDirty: () => dirty,
+    loadedCount: () => loadedCount,
+    totalRows: total,
     updatedText: () => (updatedAt ? new Date(updatedAt).toLocaleString("ko-KR", { hour12: false }) : "-"),
     onPending: (cb) => (pendingCb = cb),
     onAuth(cb) { setTimeout(() => cb({ uid: "local", name: token ? "수정 모드" : "조회 전용", role: token && !loadFailed ? "admin" : "viewer" }), 0); },
@@ -96,7 +100,7 @@ export async function createBackend() {
       if (r.status === 409 || r.status === 422) throw new Error("다른 곳에서 먼저 저장된 내용이 있습니다. 새로고침한 뒤 다시 수정해 주세요. (내 변경은 저장되지 않았습니다)");
       if (r.status === 401 || r.status === 403) throw new Error("저장 권한이 없습니다. 토큰(Contents: Read and write)을 확인하세요.");
       if (!r.ok) throw new Error("저장 실패 (" + r.status + ")");
-      sha = (await r.json()).content.sha; updatedAt = stamp; setDirty(false);
+      sha = (await r.json()).content.sha; updatedAt = stamp; loadedCount = total(); setDirty(false);
     },
 
     async verifyToken(t) {
