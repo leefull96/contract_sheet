@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>FVS 계약 검수시트</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="loadErr" class="hidden" style="background:#fdecea;color:#b71c1c;padding:10px 14px;font-weight:600"></div>
+
+<!-- 앱 -->
+<section id="app" class="hidden">
+  <header class="top">
+    <div class="brand">FVS 계약 검수시트</div>
+    <nav id="tabs"></nav>
+    <div class="spacer"></div>
+    <span id="sync" class="sync">불러오는 중…</span>
+    <span id="who" class="who"></span>
+    <button class="btn sm" id="bMenu" title="메뉴">⋯</button>
+  </header>
+  <div class="tools">
+    <input id="q" class="search" placeholder="전체 검색 (회원명, 번호, 담당자 …)" type="search">
+    <button class="btn sm" id="bFilter">열 필터</button>
+    <button class="btn sm" id="bHidden">숨김 열 보기</button>
+    <span class="sep"></span>
+    <button class="btn sm primary edit-only" id="bAdd">＋ 행 추가</button>
+    <button class="btn sm edit-only" id="bDel">선택 행 삭제</button>
+    <button class="btn sm edit-only" id="bUndo" title="Ctrl+Z">되돌리기</button>
+    <button class="btn sm primary edit-only" id="bSave" title="Ctrl+S" disabled>저장</button>
+    <div class="spacer"></div>
+    <span id="note" class="note" title=""></span>
+  </div>
+  <div id="grid" tabindex="0"></div>
+  <footer class="foot"><span id="count"></span><span id="sums"></span><span class="spacer"></span><span id="hint" class="muted"></span></footer>
+  <div id="pop" class="pop hidden"></div>
+</section>
+
+<!-- 메뉴 -->
+<div id="menu" class="menu hidden">
+  <button data-act="edit" id="mEdit">수정 모드 켜기</button>
+  <button data-act="import" class="admin-only">엑셀 가져오기</button>
+  <button data-act="export" class="admin-only">현재 시트 엑셀로 내보내기</button>
+</div>
+
+<!-- 대화상자 -->
+<dialog id="dlg"><form method="dialog" id="dlgBody"></form></dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

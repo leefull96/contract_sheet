@@ -1,0 +1,618 @@
+import { SHEETS } from "./schema.js";
+import { REPO } from "./config.js";
+import { parseWorkbook } from "./importer.js";
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const show = (el, on = true) => el.classList.toggle("hidden", !on);
+
+/* ───────── 부팅 ───────── */
+const params = new URLSearchParams(location.search);
+const demoRole = params.get("demo");
+let be = null, me = null;
+const STATIC = !demoRole;
+
+if (demoRole) be = await (await import("./demo-backend.js")).createBackend(["admin", "editor", "viewer"].includes(demoRole) ? demoRole : "admin");
+else be = await (await import("./static-backend.js")).createBackend();
+
+try { await be.load?.(); }
+catch (e) { show($("#loadErr")); $("#loadErr").textContent = e.message; }
+
+be.onAuth((user) => {
+  me = user;
+  show($("#app"));
+  document.body.classList.toggle("viewer", user.role === "viewer");
+  document.body.classList.toggle("admin", user.role === "admin");
+  $("#who").textContent = user.role === "viewer" ? "조회 전용" : "수정 모드";
+  $("#hint").textContent = canEdit() ? "셀 더블클릭/입력으로 수정 · Ctrl+V 엑셀 붙여넣기 · Delete 지우기 · Ctrl+Z 되돌리기 · Ctrl+S 저장" : "";
+  $("#mEdit").textContent = STATIC && be.hasToken() ? "수정 모드 끄기" : "수정 모드 켜기";
+  show($("#mEdit"), STATIC);
+  be.onPending((p) => setSync(p));
+  buildTabs(); openSheet(0);
+});
+addEventListener("beforeunload", (e) => { if (be.isDirty && be.isDirty()) { e.preventDefault(); e.returnValue = ""; } });
+const canEdit = () => me && me.role !== "viewer";
+
+/* ───────── 상태 ───────── */
+const RN = 46, ROWH = 28, GH = 26, CH = 34, FH = 28;
+const grid = $("#grid");
+let S = SHEETS[0], unsub = null, rowMap = new Map(), allRows = [], view = [];
+let vcols = [], frozenN = 0, offs = [], totalW = 0, headH = GH + CH;
+let sel = null;                       // {ar,ac,fr,fc}
+let editing = null;                   // {id,r,c,k,orig}
+let filters = {}, search = "", sortK = null, sortDir = 1, showFilters = false, showHidden = false;
+let gridActive = false, dirty = false, undoStack = [], pendingFocusId = null, popIdx = -1, ready = false;
+let body = null;
+
+function teardown() { if (unsub) unsub(); unsub = null; rowMap = new Map(); allRows = []; view = []; grid.innerHTML = ""; ready = false; }
+
+/* ───────── 값 표시/해석 ───────── */
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+function display(col, v) {
+  if (v === undefined || v === null || v === "") return "";
+  if (col.type === "date" && typeof v === "string" && ISO.test(v)) return col.fmt === "md" ? `${+v.slice(5, 7)}/${+v.slice(8, 10)}` : v;
+  if (typeof v === "number") return col.comma ? v.toLocaleString("ko-KR") : String(v);
+  return String(v);
+}
+const rawText = (v) => (v === undefined || v === null ? "" : String(v));
+function parseDate(t) {
+  let m, y, mo, d;
+  if ((m = t.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = t.match(/^(\d{2})[-./](\d{1,2})[-./](\d{1,2})$/))) { y = 2000 + +m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = t.match(/^(\d{1,2})[/.](\d{1,2})$/))) { y = new Date().getFullYear(); mo = +m[1]; d = +m[2]; }
+  else return null;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+function parseInput(col, text) {
+  const t = String(text ?? "").trim();
+  if (t === "") return "";
+  if (col.type === "number") { const n = t.replace(/[,\s원]/g, ""); if (/^-?\d+(\.\d+)?$/.test(n)) return Number(n); return t; }
+  if (col.type === "date") return parseDate(t) || t;
+  return t;
+}
+const same = (a, b) => rawText(a) === rawText(b);
+
+/* ───────── 탭 / 시트 전환 ───────── */
+function buildTabs() {
+  $("#tabs").innerHTML = SHEETS.map((s, i) => `<button data-i="${i}">${esc(s.tab)}</button>`).join("");
+}
+$("#tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) openSheet(+b.dataset.i); });
+
+function openSheet(i) {
+  if (editing) cancelEdit();
+  if (unsub) unsub();
+  S = SHEETS[i]; sel = null; filters = {}; search = ""; sortK = null; undoStack = []; ready = false;
+  $("#q").value = ""; rowMap = new Map(); allRows = []; view = [];
+  [...$("#tabs").children].forEach((b, j) => b.classList.toggle("on", j === i));
+  const note = (S.note || "").replace(/\s*\n\s*/g, " ");
+  $("#note").textContent = note; $("#note").title = S.note || "";
+  setSync(false, "불러오는 중…");
+  layout();
+  unsub = be.subscribe(S.id, onData);
+}
+
+function onData(map, err) {
+  if (err) { setSync(false, "불러오기 실패"); toast("데이터를 불러오지 못했습니다: " + (err.code || err.message)); return; }
+  ready = true;
+  rowMap = map;
+  allRows = [...map].map(([id, d]) => {
+    let s = "";
+    for (const c of S.cols) { const v = d[c.k]; if (v !== undefined) s += display(c, v) + "\u0001"; }
+    return { id, d, s: s.toLowerCase() };
+  }).sort((a, b) => (a.d._o || 0) - (b.d._o || 0));
+  refreshView();
+  if (!$("#sync").classList.contains("pending")) setSync(false);
+}
+
+/* ───────── 뷰(필터/정렬) ───────── */
+function refreshView() {
+  const q = search.trim().toLowerCase();
+  const fl = Object.entries(filters).filter(([, v]) => v);
+  const colBy = Object.fromEntries(S.cols.map((c) => [c.k, c]));
+  view = allRows.filter((r) => {
+    if (q && !r.s.includes(q)) return false;
+    for (const [k, v] of fl) {
+      const c = colBy[k], t = display(c, r.d[k]).toLowerCase();
+      if (c.type === "select" ? t !== v.toLowerCase() : !t.includes(v.toLowerCase())) return false;
+    }
+    return true;
+  });
+  if (sortK) {
+    const c = colBy[sortK];
+    view = view.slice().sort((a, b) => {
+      const x = a.d[sortK], y = b.d[sortK];
+      const bx = x === undefined || x === "", by = y === undefined || y === "";
+      if (bx || by) return bx === by ? 0 : bx ? 1 : -1;
+      if (typeof x === "number" && typeof y === "number") return (x - y) * sortDir;
+      return String(display(c, x)).localeCompare(String(display(c, y)), "ko") * sortDir;
+    });
+  }
+  if (sel) { sel.ar = Math.min(sel.ar, view.length - 1); sel.fr = Math.min(sel.fr, view.length - 1); if (sel.ar < 0) sel = null; }
+  if (body) body.style.height = view.length * ROWH + "px";
+  updateFoot();
+  if (pendingFocusId) {
+    const i = view.findIndex((r) => r.id === pendingFocusId);
+    if (i >= 0) { pendingFocusId = null; gridActive = true; setSel(i, 0); ensureVisible(i, 0); startEdit(); return; }
+  }
+  renderRows();
+}
+
+function updateFoot() {
+  $("#count").innerHTML = `표시 <b>${view.length.toLocaleString()}</b>행 / 전체 <b>${allRows.length.toLocaleString()}</b>행`;
+  $("#sums").innerHTML = S.cols.filter((c) => c.sum && vcols.includes(c)).map((c) => {
+    let t = 0; for (const r of view) { const v = r.d[c.k]; if (typeof v === "number") t += v; }
+    return `${esc(c.label)} 합계 <b>${t.toLocaleString("ko-KR")}</b>`;
+  }).join("　");
+}
+
+/* ───────── 레이아웃(헤더) ───────── */
+function layout() {
+  vcols = S.cols.filter((c) => showHidden || !c.hidden);
+  const fi = vcols.findIndex((c) => c.label === "회원명");
+  frozenN = innerWidth < 900 ? 0 : fi >= 0 ? fi + 1 : 0;
+  offs = []; let x = RN;
+  for (const c of vcols) { offs.push(x); x += c.w; }
+  totalW = x;
+  headH = GH + CH + (showFilters ? FH : 0);
+  const segs = [];
+  vcols.forEach((c, i) => {
+    const l = segs[segs.length - 1];
+    if (l && l.g === c.group && i !== frozenN) { l.w += c.w; l.n++; } else segs.push({ g: c.group, w: c.w, i, n: 1, color: c.color });
+  });
+  const fz = (i) => (i < frozenN ? ` f${i === frozenN - 1 ? " fl" : ""}` : "");
+  let h = `<div class="hrow"><div class="hg f" style="left:0;width:${RN}px"></div>`;
+  for (const g of segs) {
+    const fr = g.i < frozenN, end = g.i + g.n === frozenN;
+    h += `<div class="hg${fr ? " f" : ""}${fr && end ? " fl" : ""}" style="width:${g.w}px;background:${g.color};${fr ? `left:${offs[g.i]}px` : ""}">${esc(g.g)}</div>`;
+  }
+  h += `</div><div class="hrow"><div class="hc f" style="left:0;width:${RN}px;cursor:default"></div>`;
+  vcols.forEach((c, i) => {
+    const si = sortK === c.k ? `<span class="si">${sortDir > 0 ? "▲" : "▼"}</span>` : "";
+    h += `<div class="hc${fz(i)}" data-h="${i}" title="${esc(c.label)}" style="width:${c.w}px;background:${c.color};${i < frozenN ? `left:${offs[i]}px` : ""}">${esc(c.label)}${si}</div>`;
+  });
+  h += "</div>";
+  if (showFilters) {
+    h += `<div class="hrow"><div class="hf f" style="left:0;width:${RN}px"></div>`;
+    vcols.forEach((c, i) => {
+      const st = `width:${c.w}px;${i < frozenN ? `left:${offs[i]}px` : ""}`;
+      const v = filters[c.k] || "";
+      h += c.type === "select"
+        ? `<div class="hf${fz(i)}" style="${st}"><select data-f="${c.k}"><option value="">전체</option>${c.options.map((o) => `<option${o === v ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`
+        : `<div class="hf${fz(i)}" style="${st}"><input data-f="${c.k}" value="${esc(v)}" placeholder="필터"></div>`;
+    });
+    h += "</div>";
+  }
+  grid.innerHTML = `<div id="gin" style="width:${totalW}px"><div class="hdr">${h}</div><div id="body" style="height:${view.length * ROWH}px"></div></div>`;
+  body = $("#body");
+  updateFoot();
+  renderRows();
+}
+
+grid.addEventListener("click", (e) => {
+  const h = e.target.closest(".hc[data-h]");
+  if (!h) return;
+  const k = vcols[+h.dataset.h].k;
+  if (sortK !== k) { sortK = k; sortDir = 1; } else if (sortDir === 1) sortDir = -1; else sortK = null;
+  layout(); refreshView();
+});
+const onFilter = (e) => { const k = e.target.dataset.f; if (k === undefined) return; filters[k] = e.target.value; refreshView(); };
+grid.addEventListener("input", onFilter);
+grid.addEventListener("change", onFilter);
+
+/* ───────── 행 렌더링 ───────── */
+function selRange() {
+  if (!sel) return null;
+  return { r1: Math.min(sel.ar, sel.fr), r2: Math.max(sel.ar, sel.fr), c1: Math.min(sel.ac, sel.fc), c2: Math.max(sel.ac, sel.fc) };
+}
+function renderRows() {
+  if (!body) return;
+  if (editing) { dirty = true; return; }
+  const st = grid.scrollTop, vh = grid.clientHeight;
+  const first = Math.max(0, Math.floor(st / ROWH) - 3), last = Math.min(view.length - 1, Math.ceil((st + vh) / ROWH) + 3);
+  const rg = selRange(), ed = canEdit();
+  let h = "";
+  for (let r = first; r <= last; r++) {
+    const row = view[r];
+    const inRows = rg && r >= rg.r1 && r <= rg.r2;
+    const wholeRow = inRows && rg.c1 === 0 && rg.c2 === vcols.length - 1;
+    h += `<div class="row${r % 2 ? " alt" : ""}" style="top:${r * ROWH}px;width:${totalW}px"><div class="cell rn f${wholeRow ? " rs" : ""}" data-rn="${r}" style="left:0;width:${RN}px">${r + 1}</div>`;
+    for (let c = 0; c < vcols.length; c++) {
+      const col = vcols[c], v = row.d[col.k];
+      let cls = "cell";
+      if (c < frozenN) cls += " f" + (c === frozenN - 1 ? " fl" : "");
+      if (col.type === "number") cls += " num";
+      if (typeof v === "number" && v < 0) cls += " neg";
+      const active = sel && r === sel.ar && c === sel.ac;
+      if (rg && inRows && c >= rg.c1 && c <= rg.c2 && !(active && rg.r1 === rg.r2 && rg.c1 === rg.c2)) cls += " rng";
+      if (active) cls += " sel";
+      if (col.type === "select" && ed && !v) cls += " caret";
+      const style = `width:${col.w}px;${c < frozenN ? `left:${offs[c]}px` : ""}`;
+      const inner = active && ed ? `${esc(display(col, v))}<input class="ed ghost" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="셀 입력">` : esc(display(col, v));
+      h += `<div class="${cls}" data-r="${r}" data-c="${c}" style="${style}">${inner}</div>`;
+    }
+    h += "</div>";
+  }
+  body.innerHTML = h;
+  focusActive();
+}
+function focusActive() {
+  if (!gridActive) return;
+  const inp = body.querySelector("input.ed");
+  (inp || grid).focus({ preventScroll: true });
+}
+let progScroll = false;
+grid.addEventListener("scroll", () => {
+  if (progScroll) progScroll = false;
+  else if (editing) {
+    const first = Math.floor(grid.scrollTop / ROWH) - 1, last = Math.ceil((grid.scrollTop + grid.clientHeight) / ROWH) + 1;
+    if (editing.r < first || editing.r > last) commitEdit();
+    return;
+  }
+  requestAnimationFrame(renderRows);
+});
+addEventListener("resize", () => { if (ready) { layout(); } });
+document.addEventListener("focusin", (e) => { if (!(body && body.contains(e.target)) && !$("#pop").contains(e.target) && e.target !== grid) gridActive = false; });
+
+/* ───────── 선택 / 마우스 ───────── */
+function setSel(r, c, extend = false) {
+  r = Math.max(0, Math.min(view.length - 1, r)); c = Math.max(0, Math.min(vcols.length - 1, c));
+  if (extend && sel) { sel.fr = r; sel.fc = c; } else sel = { ar: r, ac: c, fr: r, fc: c };
+}
+function ensureVisible(r, c) {
+  const vh = grid.clientHeight - headH, top = r * ROWH, st0 = grid.scrollTop, sl0 = grid.scrollLeft;
+  if (top < grid.scrollTop) grid.scrollTop = top;
+  else if (top + ROWH > grid.scrollTop + vh) grid.scrollTop = top + ROWH - vh;
+  if (c >= frozenN) {
+    const fw = frozenN ? offs[frozenN - 1] + vcols[frozenN - 1].w : RN;
+    const L = offs[c], R = L + vcols[c].w;
+    if (L < grid.scrollLeft + fw) grid.scrollLeft = L - fw;
+    else if (R > grid.scrollLeft + grid.clientWidth) grid.scrollLeft = R - grid.clientWidth;
+  }
+  if (grid.scrollTop !== st0 || grid.scrollLeft !== sl0) progScroll = true;
+}
+let dragging = false, lastDown = { t: 0, r: -1, c: -1 };
+grid.addEventListener("mousedown", (e) => {
+  if (e.target.closest(".hdr") || !body || !body.contains(e.target)) return;
+  if (e.target.classList.contains("ed") && editing) return;
+  const cell = e.target.closest(".cell"); if (!cell) return;
+  if (editing) commitEdit(true);
+  gridActive = true; hidePop();
+  if (cell.dataset.rn !== undefined) {
+    const r = +cell.dataset.rn;
+    if (e.shiftKey && sel) { sel.fr = r; sel.fc = vcols.length - 1; } else sel = { ar: r, ac: 0, fr: r, fc: vcols.length - 1 };
+    dragging = "row";
+  } else {
+    const r = +cell.dataset.r, c = +cell.dataset.c;
+    const dbl = Date.now() - lastDown.t < 400 && lastDown.r === r && lastDown.c === c;
+    lastDown = { t: Date.now(), r, c };
+    setSel(r, c, e.shiftKey);
+    dragging = "cell";
+    if (dbl && canEdit()) { dragging = false; renderRows(); startEdit(); e.preventDefault(); return; }
+  }
+  e.preventDefault();
+  renderRows();
+});
+document.addEventListener("mousemove", (e) => {
+  if (!dragging || !sel) return;
+  const el = document.elementFromPoint(e.clientX, e.clientY), cell = el && el.closest && el.closest(".cell");
+  if (!cell) return;
+  let r, c;
+  if (dragging === "row") { if (cell.dataset.rn === undefined && cell.dataset.r === undefined) return; r = +(cell.dataset.rn ?? cell.dataset.r); c = vcols.length - 1; }
+  else { if (cell.dataset.r === undefined) return; r = +cell.dataset.r; c = +cell.dataset.c; }
+  if (r !== sel.fr || c !== sel.fc) { sel.fr = r; sel.fc = c; renderRows(); }
+});
+document.addEventListener("mouseup", () => { dragging = false; });
+
+/* ───────── 편집 ───────── */
+function liveInput() { return body && body.querySelector("input.ed"); }
+function startEdit(initial) {
+  if (!canEdit() || !sel || editing) return;
+  renderRows();
+  const inp = liveInput(); if (!inp) return;
+  const col = vcols[sel.ac], row = view[sel.ar];
+  editing = { id: row.id, r: sel.ar, c: sel.ac, k: col.k, orig: row.d[col.k] };
+  inp.classList.remove("ghost"); inp.classList.add("live");
+  inp.value = initial !== undefined ? initial : rawText(editing.orig);
+  gridActive = true; inp.focus({ preventScroll: true });
+  const n = inp.value.length; inp.setSelectionRange(n, n);
+  showPop();
+}
+function cancelEdit() { editing = null; hidePop(); const had = dirty; dirty = false; renderRows(); return had; }
+function commitEdit(noMove) {
+  if (!editing) return;
+  const e = editing, inp = liveInput(); editing = null; hidePop();
+  const val = inp ? inp.value : "";
+  const col = S.cols.find((c) => c.k === e.k);
+  if (rowMap.has(e.id)) {
+    const nv = parseInput(col, val);
+    if (!same(nv, e.orig)) doWrite([{ id: e.id, k: e.k, v: nv }]);
+  }
+  dirty = false; renderRows();
+}
+function move(dr, dc, extend = false) {
+  if (!sel) return;
+  if (extend) { sel.fr = Math.max(0, Math.min(view.length - 1, sel.fr + dr)); sel.fc = Math.max(0, Math.min(vcols.length - 1, sel.fc + dc)); ensureVisible(sel.fr, sel.fc); }
+  else { setSel(sel.ar + dr, sel.ac + dc); ensureVisible(sel.ar, sel.ac); }
+  renderRows();
+}
+
+let pendingEnter = false;
+grid.addEventListener("compositionstart", (e) => { if (e.target.classList.contains("ed") && !editing) beginLive(); });
+grid.addEventListener("compositionend", (e) => {
+  if (pendingEnter && editing) { pendingEnter = false; setTimeout(() => { commitEdit(); move(1, 0); }, 0); }
+});
+function beginLive() {
+  if (!canEdit() || !sel || editing) return;
+  const inp = liveInput(); if (!inp) return;
+  const col = vcols[sel.ac], row = view[sel.ar];
+  editing = { id: row.id, r: sel.ar, c: sel.ac, k: col.k, orig: row.d[col.k] };
+  inp.classList.remove("ghost"); inp.classList.add("live");
+}
+grid.addEventListener("input", (e) => {
+  if (!e.target.classList.contains("ed")) return;
+  if (!editing) beginLive();
+  editing.typed = true;
+  showPop();
+});
+
+grid.addEventListener("keydown", (e) => {
+  if (!sel || !body) return;
+  if (e.target.dataset && e.target.dataset.f !== undefined) return;
+  const meta = e.ctrlKey || e.metaKey;
+  if (meta && e.key.toLowerCase() === "z") { e.preventDefault(); if (editing) cancelEdit(); else undo(); return; }
+  if (editing) {
+    if (e.isComposing || e.keyCode === 229) { if (e.key === "Enter") pendingEnter = true; return; }
+    if (e.key === "Enter") { e.preventDefault(); commitEdit(); move(1, 0); }
+    else if (e.key === "Tab") { e.preventDefault(); commitEdit(); move(0, e.shiftKey ? -1 : 1); }
+    else if (e.key === "Escape") { e.preventDefault(); cancelEdit(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const items = [...$("#pop").children].filter((x) => x.dataset.v !== undefined);
+      if (!$("#pop").classList.contains("hidden") && items.length) {
+        popIdx = (popIdx + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+        items.forEach((x, i) => x.classList.toggle("hi", i === popIdx));
+        liveInput().value = items[popIdx].dataset.v;
+      } else { commitEdit(); move(e.key === "ArrowDown" ? 1 : -1, 0); }
+    }
+    return;
+  }
+  if (meta) return; // 복사/붙여넣기는 copy·paste 이벤트에서 처리
+  const ext = e.shiftKey;
+  switch (e.key) {
+    case "ArrowDown": e.preventDefault(); move(1, 0, ext); break;
+    case "ArrowUp": e.preventDefault(); move(-1, 0, ext); break;
+    case "ArrowLeft": e.preventDefault(); move(0, -1, ext); break;
+    case "ArrowRight": e.preventDefault(); move(0, 1, ext); break;
+    case "Tab": e.preventDefault(); move(0, e.shiftKey ? -1 : 1); break;
+    case "PageDown": e.preventDefault(); move(15, 0, ext); break;
+    case "PageUp": e.preventDefault(); move(-15, 0, ext); break;
+    case "Home": e.preventDefault(); setSel(sel.ar, 0, ext); ensureVisible(sel.fr, 0); renderRows(); break;
+    case "End": e.preventDefault(); setSel(sel.ar, vcols.length - 1, ext); ensureVisible(sel.fr, vcols.length - 1); renderRows(); break;
+    case "Enter": case "F2": e.preventDefault(); if (canEdit()) startEdit(); else move(1, 0); break;
+    case "Delete": case "Backspace": e.preventDefault(); clearSelection(); break;
+  }
+});
+
+/* ───────── 쓰기 / 되돌리기 ───────── */
+async function doWrite(ops, record = true) {
+  if (!canEdit() || !ops.length) return;
+  if (record) {
+    undoStack.push(ops.map((o) => ({ id: o.id, k: o.k, v: rowMap.get(o.id)?.[o.k] ?? "" })));
+    if (undoStack.length > 50) undoStack.shift();
+  }
+  setSync(true);
+  try { await be.writeCells(S.id, ops); }
+  catch (e) { toast("저장 실패: " + (e.code === "permission-denied" ? "수정 권한이 없습니다." : e.message)); setSync(false, "저장 실패"); }
+}
+function undo() { const ops = undoStack.pop(); if (ops) doWrite(ops, false); else toast("되돌릴 내용이 없습니다."); }
+function clearSelection() {
+  if (!canEdit()) return;
+  const rg = selRange(), ops = [];
+  for (let r = rg.r1; r <= rg.r2; r++) for (let c = rg.c1; c <= rg.c2; c++) if (rowMap.get(view[r].id)?.[vcols[c].k] !== undefined) ops.push({ id: view[r].id, k: vcols[c].k, v: "" });
+  if (ops.length > 30 && !confirm(`${ops.length}개 셀의 내용을 지울까요?`)) return;
+  doWrite(ops);
+}
+
+/* ───────── 복사 / 붙여넣기 ───────── */
+function parseTSV(t) {
+  const rows = []; let row = [], cur = "", q = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) { if (ch === '"') { if (t[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"' && cur === "") q = true;
+    else if (ch === "\t") { row.push(cur); cur = ""; }
+    else if (ch === "\n" || ch === "\r") { if (ch === "\r" && t[i + 1] === "\n") i++; row.push(cur); rows.push(row); row = []; cur = ""; }
+    else cur += ch;
+  }
+  if (cur !== "" || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+document.addEventListener("copy", (e) => {
+  if (!gridActive || editing || !sel) return;
+  const rg = selRange(), lines = [];
+  for (let r = rg.r1; r <= rg.r2; r++) {
+    const cells = [];
+    for (let c = rg.c1; c <= rg.c2; c++) {
+      const s = rawText(view[r].d[vcols[c].k]);
+      cells.push(/[\t\n"]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+    }
+    lines.push(cells.join("\t"));
+  }
+  e.clipboardData.setData("text/plain", lines.join("\n"));
+  e.preventDefault();
+});
+document.addEventListener("paste", async (e) => {
+  if (!gridActive || editing || !sel || !canEdit()) return;
+  e.preventDefault();
+  const text = e.clipboardData.getData("text/plain"); if (!text) return;
+  const m = parseTSV(text); if (!m.length) return;
+  const rg = selRange(), ops = [], fresh = [];
+  if (m.length === 1 && m[0].length === 1 && (rg.r2 > rg.r1 || rg.c2 > rg.c1)) {
+    for (let r = rg.r1; r <= rg.r2; r++) for (let c = rg.c1; c <= rg.c2; c++) ops.push({ id: view[r].id, k: vcols[c].k, v: parseInput(vcols[c], m[0][0]) });
+  } else {
+    m.forEach((line, i) => {
+      const r = rg.r1 + i;
+      line.forEach((t, j) => {
+        const c = rg.c1 + j; if (c >= vcols.length) return;
+        const v = parseInput(vcols[c], t);
+        if (r < view.length) ops.push({ id: view[r].id, k: vcols[c].k, v });
+        else { const f = (fresh[r - view.length] ||= {}); if (v !== "") f[vcols[c].k] = v; }
+      });
+    });
+  }
+  const nf = fresh.filter(Boolean).length + fresh.length - fresh.filter(Boolean).length;
+  if ((ops.length + nf > 60) && !confirm(`붙여넣기: 기존 셀 ${ops.length}개 덮어쓰기${fresh.length ? `, 새 행 ${fresh.length}개 추가` : ""}. 진행할까요?`)) return;
+  setSync(true);
+  try {
+    if (ops.length) await doWrite(ops);
+    if (fresh.length) await be.addRows(S.id, Array.from(fresh, (f) => f || {}));
+  } catch (err) { toast("붙여넣기 실패: " + err.message); }
+});
+
+/* ───────── 행 추가 / 삭제 ───────── */
+$("#bAdd").onclick = async () => {
+  search = ""; filters = {}; sortK = null; $("#q").value = ""; layout();
+  setSync(true);
+  try { const [id] = await be.addRows(S.id, [{}]); pendingFocusId = id; if (rowMap.has(id)) refreshView(); }
+  catch (e) { toast("행 추가 실패: " + e.message); setSync(false, "저장 실패"); }
+};
+$("#bDel").onclick = async () => {
+  if (!sel) return toast("삭제할 행의 번호(왼쪽 숫자)를 먼저 선택하세요.");
+  const rg = selRange(), ids = view.slice(rg.r1, rg.r2 + 1).map((r) => r.id);
+  if (!confirm(`선택한 ${ids.length}개 행을 삭제할까요?\n(되돌릴 수 없습니다)`)) return;
+  setSync(true);
+  try { await be.deleteRows(S.id, ids); sel = null; } catch (e) { toast("삭제 실패: " + e.message); }
+};
+$("#bUndo").onclick = () => undo();
+
+/* ───────── 검색 / 보기 옵션 ───────── */
+$("#q").addEventListener("input", (e) => { search = e.target.value; refreshView(); });
+$("#bFilter").onclick = () => { showFilters = !showFilters; if (!showFilters) filters = {}; layout(); refreshView(); };
+$("#bHidden").onclick = () => { showHidden = !showHidden; $("#bHidden").textContent = showHidden ? "숨김 열 감추기" : "숨김 열 보기"; sel = null; layout(); refreshView(); };
+
+/* ───────── 선택지 팝업 ───────── */
+function showPop() {
+  const pop = $("#pop"), inp = liveInput();
+  if (!editing || !inp) return hidePop();
+  const col = vcols[editing.c];
+  if (col.type !== "select") return hidePop();
+  const q = editing.typed ? inp.value.trim().toLowerCase() : "";
+  const items = col.options.filter((o) => !q || o.toLowerCase().includes(q));
+  popIdx = -1;
+  pop.innerHTML = items.length ? items.map((o) => `<div data-v="${esc(o)}">${esc(o)}</div>`).join("") : `<div class="muted">일치 항목 없음 (직접 입력 가능)</div>`;
+  const r = inp.getBoundingClientRect();
+  pop.style.left = r.left + "px"; pop.style.top = r.bottom + 2 + "px";
+  show(pop);
+}
+function hidePop() { show($("#pop"), false); }
+$("#pop").addEventListener("mousedown", (e) => {
+  const it = e.target.closest("[data-v]"); if (!it) return;
+  e.preventDefault();
+  const inp = liveInput(); if (!inp) return;
+  inp.value = it.dataset.v; commitEdit(); move(1, 0); gridActive = true; focusActive();
+});
+
+/* ───────── 상태 표시 / 토스트 ───────── */
+function setSync(pending, text) {
+  const el = $("#sync");
+  el.classList.toggle("pending", !!pending);
+  el.textContent = text || (pending ? (STATIC ? "● 저장 안 된 변경 있음" : "저장 중…") : !ready ? "불러오는 중…" : STATIC && !canEdit() ? `최종 수정 ${be.updatedText()}` : "✓ 저장됨");
+  $("#bSave").disabled = !pending;
+}
+let toastT;
+function toast(msg) {
+  let t = $("#toast");
+  if (!t) { t = document.createElement("div"); t.id = "toast"; t.style.cssText = "position:fixed;left:50%;bottom:44px;transform:translateX(-50%);background:#1f2933;color:#fff;padding:10px 16px;border-radius:8px;z-index:100;font-size:13px;max-width:90vw"; document.body.appendChild(t); }
+  t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 4500);
+}
+
+/* ───────── 저장 / 메뉴 / 대화상자 ───────── */
+async function doSave() {
+  if (!STATIC || !be.isDirty()) return;
+  $("#bSave").disabled = true; setSync(true, "저장 중…");
+  try { await be.save(); toast("저장되었습니다. 다른 사람 화면에는 1~2분 뒤 반영됩니다."); }
+  catch (e) { toast(e.message); setSync(true); $("#bSave").disabled = false; }
+}
+$("#bSave").onclick = doSave;
+addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (editing) commitEdit(); doSave(); } });
+
+const menu = $("#menu"), dlg = $("#dlg"), dlgBody = $("#dlgBody");
+$("#bMenu").onclick = (e) => { e.stopPropagation(); menu.classList.toggle("hidden"); };
+document.addEventListener("click", (e) => { if (!menu.contains(e.target)) menu.classList.add("hidden"); });
+menu.addEventListener("click", (e) => {
+  const a = e.target.closest("button")?.dataset.act; if (!a) return;
+  menu.classList.add("hidden");
+  ({ edit: toggleEdit, import: dlgImport, export: doExport })[a]();
+});
+function openDlg(html) { dlgBody.innerHTML = html; if (!dlg.open) dlg.showModal(); }
+dlgBody.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) dlg.close(); });
+const actions = (extra = "") => `<div class="dlg-actions">${extra}<button type="button" class="btn" data-close>닫기</button></div>`;
+
+function toggleEdit() {
+  if (be.hasToken()) {
+    if (be.isDirty() && !confirm("저장하지 않은 변경이 있습니다. 그래도 수정 모드를 끌까요?")) return;
+    be.setToken(""); location.reload(); return;
+  }
+  openDlg(`<h2>수정 모드 켜기</h2>
+    <p class="muted" style="margin:0">GitHub 에서 발급한 토큰(저장소 <code>${esc(REPO.owner)}/${esc(REPO.repo)}</code> 의 Contents 읽기·쓰기 권한)을 붙여넣으세요. 토큰은 이 브라우저에만 저장되고, 저장소에는 올라가지 않습니다. 발급 방법은 README.md 를 참고하세요.</p>
+    <label>토큰<input id="tk" type="password" autocomplete="off" placeholder="github_pat_..."></label>
+    <div class="err" id="terr"></div>${actions(`<button type="button" class="btn primary" id="tok">확인</button>`)}`);
+  $("#tok").onclick = async () => {
+    const t = $("#tk").value.trim(); if (!t) return;
+    $("#terr").textContent = "확인 중…";
+    try { await be.verifyToken(t); be.setToken(t); location.reload(); } catch (e) { $("#terr").textContent = e.message; }
+  };
+}
+
+let xlsxP;
+function loadXLSX() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return (xlsxP ||= new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
+    s.onload = () => res(window.XLSX); s.onerror = () => rej(new Error("엑셀 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하세요."));
+    document.head.appendChild(s);
+  }));
+}
+function dlgImport() {
+  openDlg(`<h2>엑셀 가져오기</h2>
+    <p class="muted" style="margin:0">기존 「FVS 계약 검수시트」 양식(시트명: ${SHEETS.map((s) => esc(s.name)).join(", ")})의 .xlsx 파일을 선택하세요. 파일은 브라우저에서만 읽습니다. 가져온 뒤 상단 <b>저장</b> 버튼을 눌러야 GitHub 에 반영됩니다.</p>
+    <input type="file" id="xf" accept=".xlsx,.xlsm">
+    <div id="xr"></div><div class="err" id="xerr"></div>${actions()}`);
+  $("#xf").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    $("#xr").textContent = "읽는 중…";
+    try {
+      const X = await loadXLSX();
+      const wb = X.read(await f.arrayBuffer());
+      const res = parseWorkbook(X, wb, SHEETS);
+      $("#xr").innerHTML = `<table class="t"><tr><th>가져오기</th><th>시트</th><th>엑셀 행 수</th></tr>${SHEETS.map((s) => `<tr><td><input type="checkbox" data-s="${s.id}" ${res[s.id] ? "checked" : "disabled"}></td><td>${esc(s.name)}</td><td>${res[s.id] ? res[s.id].length.toLocaleString() : '<span class="muted">시트 없음</span>'}</td></tr>`).join("")}</table>
+        <p class="err" style="margin:6px 0">⚠ 선택한 시트의 기존 데이터는 모두 엑셀 내용으로 교체됩니다. (저장 전에는 새로고침으로 취소 가능)</p>
+        <button type="button" class="btn primary" id="xgo">선택한 시트 가져오기</button>`;
+      $("#xgo").onclick = async () => {
+        const ids = [...$("#xr").querySelectorAll("input[data-s]:checked")].map((i) => i.dataset.s);
+        if (!ids.length) return;
+        if (!confirm(`${ids.length}개 시트의 기존 데이터를 삭제하고 엑셀 내용으로 교체합니다. 진행할까요?`)) return;
+        $("#xgo").disabled = true;
+        try {
+          for (const id of ids) { await be.replaceAll(id, res[id]); }
+          $("#xerr").textContent = ""; dlg.close(); toast("가져왔습니다. 상단 [저장] 버튼을 눌러 반영하세요.");
+        } catch (err) { $("#xerr").textContent = "가져오기 실패: " + (err.code || err.message); $("#xgo").disabled = false; }
+      };
+    } catch (err) { $("#xr").textContent = ""; $("#xerr").textContent = err.message; }
+  };
+}
+async function doExport() {
+  try {
+    const X = await loadXLSX();
+    const cols = S.cols;
+    const aoa = [cols.map((c) => c.group), cols.map((c) => c.label)];
+    for (const r of allRows) aoa.push(cols.map((c) => r.d[c.k] ?? ""));
+    const ws = X.utils.aoa_to_sheet(aoa);
+    ws["!cols"] = cols.map((c) => ({ wch: Math.round(c.w / 7) }));
+    const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, S.name.slice(0, 31));
+    X.writeFile(wb, `${S.name}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  } catch (e) { toast(e.message); }
+}
