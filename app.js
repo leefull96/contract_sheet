@@ -41,7 +41,7 @@ let vcols = [], frozenN = 0, offs = [], totalW = 0, headH = GH + CH;
 let sel = null;                       // {ar,ac,fr,fc}
 let editing = null;                   // {id,r,c,k,orig}
 let filters = {}, search = "", sortK = null, sortDir = 1, showFilters = false, showHidden = false;
-let gridActive = false, dirty = false, undoStack = [], pendingFocusId = null, popIdx = -1, ready = false;
+let gridActive = false, dirty = false, undoStack = [], redoStack = [], pendingFocusId = null, popIdx = -1, ready = false;
 let body = null;
 let clip = null, pasteFlag = null;
 const savedPos = {};      // 탭별 스크롤/선택 위치 기억
@@ -103,7 +103,7 @@ function openSheet(i) {
   if (editing) commitEdit();
   if (ready && body) savedPos[S.id] = { top: grid.scrollTop, left: grid.scrollLeft, sel: sel && { ...sel } };
   if (unsub) unsub();
-  S = SHEETS[i]; sel = null; filters = {}; pendingRestore = savedPos[S.id] || null; search = ""; sortK = null; undoStack = []; ready = false;
+  S = SHEETS[i]; sel = null; filters = {}; pendingRestore = savedPos[S.id] || null; search = ""; sortK = null; undoStack = []; redoStack = []; ready = false;
   $("#q").value = ""; rowMap = new Map(); allRows = []; view = [];
   [...$("#tabs").children].forEach((b, j) => b.classList.toggle("on", j === i));
   const note = (S.note || "").replace(/\s*\n\s*/g, " ");
@@ -393,7 +393,8 @@ grid.addEventListener("keydown", (e) => {
   if (!sel || !body) return;
   if (e.target.dataset && e.target.dataset.f !== undefined) return;
   const meta = e.ctrlKey || e.metaKey;
-  if (meta && e.key.toLowerCase() === "z") { e.preventDefault(); if (editing) cancelEdit(); else undo(); return; }
+  if (meta && e.key.toLowerCase() === "z") { e.preventDefault(); if (editing) cancelEdit(); else if (e.shiftKey) redo(); else undo(); return; }
+  if (meta && e.key.toLowerCase() === "y") { e.preventDefault(); if (!editing) redo(); return; }
   if (editing) {
     if (e.isComposing || e.keyCode === 229) { if (e.key === "Enter") pendingEnter = true; return; }
     if (e.key === "Enter") { e.preventDefault(); commitEdit(); move(1, 0); }
@@ -492,24 +493,50 @@ document.querySelectorAll(".chip").forEach((b) => {
 });
 
 /* ───────── 쓰기 / 되돌리기 ───────── */
+// 되돌리기 한 단계 = { cells:[{id,k,v}] (이전 값), created:[새로 만든 행 id] }  /  다시 실행용 = { cells, rows:{ids,snaps} }
+const snapRow = (id) => { const d = { ...(rowMap.get(id) || {}) }; delete d._o; return d; };
+const curVal = (id, k) => rowMap.get(id)?.[k] ?? "";
 async function doWrite(ops, record = true) {
   if (!canEdit() || !ops.length) return;
   const real = ops.filter((o) => !isVirtual(o.id)), virt = ops.filter((o) => isVirtual(o.id) && o.v !== "" && o.v != null);
-  if (record && real.length) {
-    undoStack.push(real.map((o) => ({ id: o.id, k: o.k, v: rowMap.get(o.id)?.[o.k] ?? "" })));
-    if (undoStack.length > 50) undoStack.shift();
-  }
+  const entry = { cells: real.map((o) => ({ id: o.id, k: o.k, v: curVal(o.id, o.k) })), created: null };
   setSync(true);
   try {
     if (real.length) await be.writeCells(S.id, real);
     if (virt.length) {   // 맨 아래 빈 행에 입력 → 새 행으로 저장 (사이의 빈 행도 위치 유지를 위해 함께 생성)
       const n = Math.max(...virt.map((o) => +o.id.slice(2))) + 1, rows = Array.from({ length: n }, () => ({}));
       for (const o of virt) rows[+o.id.slice(2)][o.k] = o.v;
-      await be.addRows(S.id, rows);
+      entry.created = await be.addRows(S.id, rows);
     }
+    if (record && (entry.cells.length || entry.created)) { undoStack.push(entry); redoStack = []; if (undoStack.length > 50) undoStack.shift(); }
   } catch (e) { toast("저장 실패: " + (e.code === "permission-denied" ? "수정 권한이 없습니다." : e.message)); setSync(false, "저장 실패"); }
 }
-function undo() { const ops = undoStack.pop(); if (ops) doWrite(ops, false); else toast("되돌릴 내용이 없습니다."); }
+// 한 단계를 적용하고, 그 반대 단계(다시 실행/되돌리기용)를 돌려준다
+async function applyEntry(e) {
+  const inv = { cells: e.cells.map((c) => ({ id: c.id, k: c.k, v: curVal(c.id, c.k) })), created: null, rows: null };
+  setSync(true);
+  if (e.rows) {   // 지워졌던 새 행을 다시 만든다 (id가 바뀔 수 있어 스택 안의 id도 함께 바꾼다)
+    const nids = await be.addRows(S.id, e.rows.snaps), map = new Map(e.rows.ids.map((o, i) => [o, nids[i]]));
+    const fix = (c) => { if (map.has(c.id)) c.id = map.get(c.id); };
+    [...undoStack, ...redoStack].forEach((x) => { x.cells.forEach(fix); if (x.created) x.created = x.created.map((i) => map.get(i) || i); if (x.rows) x.rows.ids = x.rows.ids.map((i) => map.get(i) || i); });
+    inv.created = nids;
+  }
+  const ops = e.cells.map((c) => ({ id: c.id, k: c.k, v: c.v }));
+  if (ops.length) await be.writeCells(S.id, ops);
+  if (e.created) {   // 이 단계에서 만들어진 행을 지운다 (내용은 보관해 두었다가 다시 실행 때 복원)
+    inv.rows = { ids: e.created, snaps: e.created.map(snapRow) };
+    await be.deleteRows(S.id, e.created);
+  }
+  return inv;
+}
+async function undo() {
+  const e = undoStack.pop(); if (!e) return toast("되돌릴 내용이 없습니다.");
+  try { redoStack.push(await applyEntry(e)); } catch (err) { toast("되돌리기 실패: " + err.message); }
+}
+async function redo() {
+  const e = redoStack.pop(); if (!e) return toast("다시 실행할 내용이 없습니다.");
+  try { undoStack.push(await applyEntry(e)); } catch (err) { toast("다시 실행 실패: " + err.message); }
+}
 function clearSelection() {
   if (!canEdit()) return;
   const rg = selRange(), ops = [];
