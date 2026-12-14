@@ -1,6 +1,7 @@
 import { SHEETS } from "./schema.js";
 import { REPO } from "./config.js";
 import { parseWorkbook } from "./importer.js";
+import { SALES_COLS, salesSheets, salesId } from "./sales-schema.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -9,34 +10,43 @@ const show = (el, on = true) => el.classList.toggle("hidden", !on);
 /* ───────── 부팅 ───────── */
 const params = new URLSearchParams(location.search);
 const demoRole = params.get("demo");
-let be = null, me = null;
+let be = null, beC = null, beS = null, me = null;   // be: 지금 보고 있는 쪽 / beC: 계약시트(data.json) / beS: 매출시트(sales.json)
 const STATIC = !demoRole;
 
-if (demoRole) be = await (await import("./demo-backend.js")).createBackend(["admin", "editor", "viewer"].includes(demoRole) ? demoRole : "admin");
-else be = await (await import("./static-backend.js")).createBackend();
+if (demoRole) beC = await (await import("./demo-backend.js")).createBackend(["admin", "editor", "viewer"].includes(demoRole) ? demoRole : "admin");
+else {
+  const mod = await import("./static-backend.js");
+  beC = await mod.createBackend();
+  beS = await mod.createBackend({ file: "sales.json", fixed: [], allowMissing: true });
+}
+be = beC;
 
-try { await be.load?.(); }
-catch (e) { show($("#loadErr")); $("#loadErr").textContent = e.message; }
+const errs = [];
+try { await beC.load?.(); } catch (e) { errs.push(e.message); }
+try { await beS?.load?.(); } catch (e) { errs.push("[매출시트] " + e.message); }
+if (errs.length) { show($("#loadErr")); $("#loadErr").textContent = errs.join("  /  "); }
+const anyDirty = () => [beC, beS].some((b) => b?.isDirty?.());
 
-be.onAuth((user) => {
+beC.onAuth((user) => {
   me = user;
   show($("#app"));
   document.body.classList.toggle("viewer", user.role === "viewer");
   document.body.classList.toggle("admin", user.role === "admin");
   $("#who").textContent = user.role === "viewer" ? "조회 전용" : "수정 모드";
   $("#hint").textContent = canEdit() ? "셀 더블클릭/입력으로 수정 · Ctrl+V 엑셀 붙여넣기 · Delete 지우기 · Ctrl+Z 되돌리기 · Ctrl+S 저장" : "";
-  $("#mEdit").textContent = STATIC && be.hasToken() ? "수정 모드 끄기" : "수정 모드 켜기";
+  $("#mEdit").textContent = STATIC && beC.hasToken() ? "수정 모드 끄기" : "수정 모드 켜기";
   show($("#mEdit"), STATIC);
-  be.onPending((p) => setSync(p));
-  buildTabs(); openSheet(0);
+  show($("#sections"), !!beS);
+  [beC, beS].forEach((b) => b?.onPending((p) => setSync(STATIC ? anyDirty() : p)));
+  openSection("contract");
 });
-addEventListener("beforeunload", (e) => { if (be.isDirty && be.isDirty()) { e.preventDefault(); e.returnValue = ""; } });
-const canEdit = () => me && me.role !== "viewer";
+addEventListener("beforeunload", (e) => { if (anyDirty()) { e.preventDefault(); e.returnValue = ""; } });
+const canEdit = () => !!me && me.role !== "viewer" && !(be && be.isReadOnly && be.isReadOnly());
 
 /* ───────── 상태 ───────── */
 const RN = 46, ROWH = 28, GH = 26, CH = 34, FH = 28;
 const grid = $("#grid");
-let S = SHEETS[0], unsub = null, rowMap = new Map(), allRows = [], view = [];
+let S = { ...SHEETS[0] }, unsub = null, rowMap = new Map(), allRows = [], view = [];
 let vcols = [], frozenN = 0, offs = [], totalW = 0, headH = GH + CH;
 let sel = null;                       // {ar,ac,fr,fc}
 let editing = null;                   // {id,r,c,k,orig}
@@ -75,6 +85,7 @@ function display(col, v) {
 }
 const rawText = (v) => (v === undefined || v === null ? "" : String(v));
 function parseDate(t) {
+  t = t.replace(/\s+/g, "").replace(/\.$/, "");
   let m, y, mo, d;
   if ((m = t.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
   else if ((m = t.match(/^(\d{2})[-./](\d{1,2})[-./](\d{1,2})$/))) { y = 2000 + +m[1]; mo = +m[2]; d = +m[3]; }
@@ -94,21 +105,79 @@ function parseInput(col, text) {
 const same = (a, b) => rawText(a) === rawText(b);
 
 /* ───────── 탭 / 시트 전환 ───────── */
-function buildTabs() {
-  $("#tabs").innerHTML = SHEETS.map((s, i) => `<button data-i="${i}">${esc(s.tab)}</button>`).join("");
-}
-$("#tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) openSheet(+b.dataset.i); });
+const section = { cur: "contract", year: null };
+const lastOpen = { contract: SHEETS[0].id, sales: null };
+const layoutOf = (b, id, fallback) => (b?.getMeta?.().layout || {})[id] || fallback;
+const salesList = () => (beS ? salesSheets(beS.getMeta()) : []);
+const withLayout = (def) => ({ ...def, cols: layoutOf(be, def.id, def.cols) });
+const findDef = (id) => (section.cur === "contract" ? SHEETS : salesList()).find((x) => x.id === id);
 
-function openSheet(i) {
+function buildTabs() {
+  $("#sections").innerHTML = `<button data-sec="contract">계약시트</button><button data-sec="sales">매출시트</button>`;
+  [...$("#sections").children].forEach((b) => b.classList.toggle("on", b.dataset.sec === section.cur));
+  const sales = section.cur === "sales", ed = canEdit();
+  show($("#ytabs"), sales);
+  if (sales) {
+    const years = [...new Set(salesList().map((x) => x.year))];
+    $("#ytabs").innerHTML = years.map((y) => `<button data-y="${y}" class="${y === section.year ? "on" : ""}">${y}년</button>`).join("") + (ed ? `<button class="add" data-add="year" title="연도 추가">＋ 연도</button>` : "");
+    $("#tabs").innerHTML = salesList().filter((x) => x.year === section.year).map((x) => `<button data-id="${x.id}">${x.month}월</button>`).join("") + (ed ? `<button class="add" data-add="month" title="월 추가">＋ 월</button>` : "");
+  } else {
+    $("#tabs").innerHTML = SHEETS.map((x) => `<button data-id="${x.id}">${esc(x.tab)}</button>`).join("");
+  }
+  document.body.classList.toggle("sec-sales", sales);
+}
+$("#sections").addEventListener("click", (e) => { const b = e.target.closest("button[data-sec]"); if (b && b.dataset.sec !== section.cur) openSection(b.dataset.sec); });
+$("#ytabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.add) return dlgAddYear();
+  const y = +b.dataset.y; if (y === section.year) return;
+  section.year = y; buildTabs();
+  const list = salesList().filter((x) => x.year === y), cur = list.find((x) => x.id === lastOpen.sales) || list[0];
+  if (cur) openSheet(cur.id); else { teardown(); $("#tabs").querySelectorAll("button").forEach((x) => x.classList.remove("on")); }
+});
+$("#tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.add === "month") return dlgAddMonth();
+  if (b.dataset.id) openSheet(b.dataset.id);
+});
+
+function openSection(name) {
+  if (editing) commitEdit();
+  if (ready && body) savedPos[S.id] = { top: grid.scrollTop, left: grid.scrollLeft, sel: sel && { ...sel } };
+  section.cur = name;
+  be = name === "sales" && beS ? beS : beC;
+  document.title = name === "sales" ? "FVS 매출시트" : "FVS 계약 검수시트";
+  show($(".legend"), name === "contract");
+  show($("#mImport"), name === "contract"); show($("#mDelMonth"), name === "sales");
+  $("#q").placeholder = name === "sales" ? "전체 검색 (회원명, 담당자 …)" : "전체 검색 (회원명, 번호, 담당자 …)";
+  if (name === "sales") {
+    const list = salesList();
+    const now = new Date(), ys = [...new Set(list.map((x) => x.year))];
+    section.year = (findDef(lastOpen.sales) || {}).year || (ys.includes(now.getFullYear()) ? now.getFullYear() : ys[ys.length - 1] ?? null);
+    const inYear = list.filter((x) => x.year === section.year);
+    const cur = list.find((x) => x.id === lastOpen.sales) || inYear.find((x) => x.month === now.getMonth() + 1) || inYear[0];
+    buildTabs();
+    if (cur) return openSheet(cur.id);
+    teardown(); S = { id: "", name: "", tab: "", note: "", cols: SALES_COLS.map((c) => ({ ...c })) }; layout();
+    $("#note").textContent = beS.isMissing() ? "매출 데이터(sales.json)가 저장소에 아직 없습니다. 수정 모드에서 ＋ 연도 로 시작하거나 sales.json 을 올려 주세요." : "";
+    return;
+  }
+  buildTabs(); openSheet(lastOpen.contract);
+}
+
+function openSheet(id) {
   if (editing) commitEdit();
   if (ready && body) savedPos[S.id] = { top: grid.scrollTop, left: grid.scrollLeft, sel: sel && { ...sel } };
   if (unsub) unsub();
-  S = SHEETS[i]; sel = null; filters = {}; pendingRestore = savedPos[S.id] || null; search = ""; sortK = null; undoStack = []; redoStack = []; ready = false;
+  const def = findDef(id) || (section.cur === "contract" ? SHEETS[0] : salesList()[0]);
+  if (!def) return;
+  lastOpen[section.cur] = def.id;
+  S = withLayout(def); sel = null; filters = {}; pendingRestore = savedPos[S.id] || null; search = ""; sortK = null; undoStack = []; redoStack = []; ready = false;
   $("#q").value = ""; rowMap = new Map(); allRows = []; view = [];
-  [...$("#tabs").children].forEach((b, j) => b.classList.toggle("on", j === i));
+  [...$("#tabs").children].forEach((b) => b.classList.toggle("on", b.dataset.id === def.id));
   const note = (S.note || "").replace(/\s*\n\s*/g, " ");
   $("#note").textContent = note; $("#note").title = S.note || "";
-  setSync(false, "불러오는 중…");
+  setSync(anyDirty() ? true : false, "불러오는 중…");
   grid.scrollTop = 0; grid.scrollLeft = 0;
   layout();
   unsub = be.subscribe(S.id, onData);
@@ -494,7 +563,7 @@ document.querySelectorAll(".chip").forEach((b) => {
 
 /* ───────── 쓰기 / 되돌리기 ───────── */
 // 되돌리기 한 단계 = { cells:[{id,k,v}] (이전 값), created:[새로 만든 행 id] }  /  다시 실행용 = { cells, rows:{ids,snaps} }
-const snapRow = (id) => { const d = { ...(rowMap.get(id) || {}) }; delete d._o; return d; };
+const snapRow = (id) => ({ ...(rowMap.get(id) || {}) });   // _o(행 순서)도 함께 보관해서 되살릴 때 제자리로 돌아옴
 const curVal = (id, k) => rowMap.get(id)?.[k] ?? "";
 async function doWrite(ops, record = true) {
   if (!canEdit() || !ops.length) return;
@@ -636,11 +705,133 @@ function dlgPasteSpecial() {
 $("#bDel").onclick = async () => {
   if (!sel) return toast("삭제할 행의 번호(왼쪽 숫자)를 먼저 선택하세요.");
   const rg = selRange(), ids = view.slice(rg.r1, rg.r2 + 1).map((r) => r.id);
-  if (!confirm(`선택한 ${ids.length}개 행을 삭제할까요?\n(되돌릴 수 없습니다)`)) return;
+  if (!ids.length) return toast("삭제할 행은 데이터가 있는 행이어야 합니다.");
+  if (!confirm(`선택한 ${ids.length}개 행을 삭제할까요?\n(Ctrl+Z 로 되돌릴 수 있습니다)`)) return;
   setSync(true);
-  try { await be.deleteRows(S.id, ids); sel = null; } catch (e) { toast("삭제 실패: " + e.message); }
+  try {
+    const snaps = ids.map(snapRow);
+    await be.deleteRows(S.id, ids); sel = null;
+    undoStack.push({ cells: [], rows: { ids, snaps } }); redoStack = [];
+  } catch (e) { toast("삭제 실패: " + e.message); }
 };
 $("#bUndo").onclick = () => undo();
+
+/* ───────── 행 추가 / 열 추가 ───────── */
+// 선택한 행(여러 행이면 그 개수만큼) 위/아래에 빈 행을 끼워 넣는다
+async function insertRows(where) {
+  if (!canEdit()) return;
+  if (!sel) return toast("기준이 될 행(셀)을 먼저 선택하세요.");
+  if (!padOn()) return toast("검색·열 필터·정렬을 끈 상태에서 행을 추가할 수 있습니다.");
+  const rg = selRange(), n = Math.min(200, rg.r2 - rg.r1 + 1);
+  const at = Math.min(view.length, where === "above" ? rg.r1 : rg.r2 + 1);
+  const prevO = at > 0 ? view[at - 1].d._o || 0 : 0, nextO = at < view.length ? view[at].d._o || prevO + 1 : prevO + 1;
+  const rows = Array.from({ length: n }, (_, i) => ({ _o: prevO + ((nextO - prevO) * (i + 1)) / (n + 1) }));
+  setSync(true);
+  try {
+    const ids = await be.addRows(S.id, rows);
+    undoStack.push({ cells: [], created: ids }); redoStack = [];
+    sel = { ar: at, ac: rg.c1, fr: at + n - 1, fc: rg.c2 }; gridActive = true;
+    ensureVisible(at, rg.c1); renderRows(); focusActive();
+  } catch (e) { toast("행 추가 실패: " + e.message); }
+}
+$("#bRowUp").onclick = () => insertRows("above");
+$("#bRowDn").onclick = () => insertRows("below");
+
+// 선택한 열의 왼쪽/오른쪽에 새 열을 끼워 넣는다 (이름을 입력받음). 열 구성은 데이터 파일에 함께 저장된다.
+function insertCol(where) {
+  if (!canEdit()) return;
+  if (!sel) return toast("기준이 될 열(셀)을 먼저 선택하세요.");
+  const base = vcols[where === "left" ? Math.min(sel.ac, sel.fc) : Math.max(sel.ac, sel.fc)];
+  openDlg(`<h2>열 추가</h2>
+    <p class="muted" style="margin:0">「${esc(base.label)}」 열의 ${where === "left" ? "왼쪽" : "오른쪽"}에 새 열을 추가합니다.</p>
+    <label>열 이름<input id="ncn" autocomplete="off" placeholder="예: 메모2"></label>
+    <label>형식<select id="nct"><option value="text">글자</option><option value="number">숫자 (합계 표시)</option><option value="date">날짜</option></select></label>
+    <div class="err" id="ncerr"></div>${actions(`<button type="button" class="btn primary" id="ncok">추가</button>`)}`);
+  setTimeout(() => $("#ncn")?.focus(), 30);
+  const go = () => {
+    const name = $("#ncn").value.trim();
+    if (!name) return ($("#ncerr").textContent = "열 이름을 입력하세요.");
+    const type = $("#nct").value, idx = S.cols.findIndex((c) => c.k === base.k) + (where === "right" ? 1 : 0);
+    const nc = { k: "x" + Date.now().toString(36), i: -1, label: name, group: base.group, type, w: type === "text" ? 130 : 100, color: base.color, added: true };
+    if (type === "number") { nc.comma = true; nc.sum = true; }
+    if (type === "date") nc.fmt = "ymd";
+    const cols = S.cols.slice(); cols.splice(idx, 0, nc);
+    be.setMeta((m) => { (m.layout ||= {})[S.id] = cols; });
+    S.cols = cols; dlg.close();
+    rebuildRows(); layout(); refreshView();
+    const ci = vcols.findIndex((c) => c.k === nc.k), r = sel ? Math.min(sel.ar, sel.fr) : 0;
+    if (ci >= 0) { sel = { ar: r, ac: ci, fr: r, fc: ci }; gridActive = true; ensureVisible(r, ci); renderRows(); }
+  };
+  $("#ncok").onclick = go;
+  $("#ncn").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } };
+}
+$("#bColL").onclick = () => insertCol("left");
+$("#bColR").onclick = () => insertCol("right");
+$("#bColDel").onclick = () => {
+  if (!canEdit() || !sel) return toast("삭제할 열(셀)을 먼저 선택하세요.");
+  const col = vcols[sel.ac];
+  if (!col.added) return toast("직접 추가한 열만 삭제할 수 있습니다.");
+  if (!confirm(`추가한 열 「${col.label}」 을 삭제할까요?\n(이 열에 입력한 내용은 화면에서 사라집니다)`)) return;
+  const cols = S.cols.filter((c) => c.k !== col.k);
+  be.setMeta((m) => { (m.layout ||= {})[S.id] = cols; });
+  S.cols = cols; sel = null; layout(); refreshView();
+};
+function rebuildRows() {   // 열 구성이 바뀐 뒤 검색용 문자열을 다시 만든다
+  allRows = allRows.map((r) => { let t = ""; for (const c of S.cols) { const v = r.d[c.k]; if (v !== undefined) t += display(c, v) + "\u0001"; } return { ...r, s: t.toLowerCase() }; });
+}
+
+/* ───────── 연도 / 월 추가 (매출시트) ───────── */
+function dlgAddYear() {
+  if (!canEdit()) return;
+  const years = [...new Set(salesList().map((x) => x.year))], next = years.length ? Math.max(...years) + 1 : new Date().getFullYear();
+  openDlg(`<h2>연도 추가</h2>
+    <label>연도<input id="ny" type="number" min="2000" max="2100" value="${next}"></label>
+    <label style="flex-direction:row;align-items:center;gap:8px;font-weight:500"><input type="checkbox" id="nyall" checked style="width:auto"> 1월~12월 빈 시트를 한꺼번에 만들기 <span class="muted">(끄면 1월만 만들고, 나머지는 ＋ 월 로 추가)</span></label>
+    <div class="err" id="nyerr"></div>${actions(`<button type="button" class="btn primary" id="nyok">추가</button>`)}`);
+  $("#nyok").onclick = () => {
+    const y = +$("#ny").value;
+    if (!(y >= 2000 && y <= 2100)) return ($("#nyerr").textContent = "2000~2100 사이의 연도를 입력하세요.");
+    if (years.includes(y)) return ($("#nyerr").textContent = `${y}년은 이미 있습니다.`);
+    const base = salesList().filter((x) => x.year === Math.max(...years, y)).slice(-1)[0];
+    const months = $("#nyall").checked ? Array.from({ length: 12 }, (_, i) => i + 1) : [1];
+    beS.setMeta((m) => {
+      (m.years ||= {})[y] = months;
+      if (base && m.layout?.[base.id]) for (const i of months) (m.layout ||= {})[salesId(y, i)] = m.layout[base.id].map((c) => ({ ...c }));
+    });
+    for (const i of months) beS.addSheet(salesId(y, i));
+    dlg.close(); section.year = y; buildTabs(); openSheet(salesId(y, 1)); setSync(true);
+  };
+}
+// 비어 있는 월 시트 삭제 (잘못 만든 월 정리용)
+function deleteMonth() {
+  if (section.cur !== "sales" || !canEdit() || !S.id) return;
+  if (allRows.length) return toast(`${S.name} 시트에 데이터가 ${allRows.length}행 있어 삭제할 수 없습니다. 비어 있는 월만 삭제할 수 있습니다.`);
+  if (!confirm(`${S.name} 빈 시트를 삭제할까요?`)) return;
+  const [y, m] = [S.year ?? section.year, +S.id.split("-")[1]], id = S.id;
+  if (unsub) { unsub(); unsub = null; }
+  beS.setMeta((mt) => { mt.years[y] = (mt.years[y] || []).filter((x) => x !== m); if (!mt.years[y].length) delete mt.years[y]; if (mt.layout) delete mt.layout[id]; });
+  beS.removeSheet(id);
+  lastOpen.sales = null; openSection("sales");
+}
+function dlgAddMonth() {
+  if (!canEdit() || section.year == null) return;
+  const have = new Set(salesList().filter((x) => x.year === section.year).map((x) => x.month));
+  const miss = Array.from({ length: 12 }, (_, i) => i + 1).filter((m) => !have.has(m));
+  if (!miss.length) return toast(`${section.year}년은 1월~12월이 모두 있습니다.`);
+  openDlg(`<h2>월 추가 (${section.year}년)</h2>
+    <label>추가할 월<select id="nm">${miss.map((m) => `<option value="${m}">${m}월</option>`).join("")}</select></label>
+    ${actions(`<button type="button" class="btn primary" id="nmok">추가</button>`)}`);
+  $("#nmok").onclick = () => {
+    const m = +$("#nm").value, y = section.year, id = salesId(y, m);
+    const base = salesList().filter((x) => x.year === y).slice(-1)[0];
+    beS.setMeta((mt) => {
+      const a = ((mt.years ||= {})[y] ||= []); if (!a.includes(m)) a.push(m); a.sort((p, q) => p - q);
+      if (base && mt.layout?.[base.id]) (mt.layout ||= {})[id] = mt.layout[base.id].map((c) => ({ ...c }));
+    });
+    beS.addSheet(id);
+    dlg.close(); buildTabs(); openSheet(id); setSync(true);
+  };
+}
 
 /* ───────── 검색 / 보기 옵션 ───────── */
 $("#q").addEventListener("input", (e) => { search = e.target.value; refreshView(); });
@@ -672,9 +863,10 @@ $("#pop").addEventListener("mousedown", (e) => {
 /* ───────── 상태 표시 / 토스트 ───────── */
 function setSync(pending, text) {
   const el = $("#sync");
-  el.classList.toggle("pending", !!pending);
-  el.textContent = text || (pending ? (STATIC ? "● 저장 안 된 변경 있음" : "저장 중…") : !ready ? "불러오는 중…" : STATIC && !canEdit() ? `최종 수정 ${be.updatedText()}` : "✓ 저장됨");
-  $("#bSave").disabled = !pending;
+  const p = !!pending || (STATIC && anyDirty());
+  el.classList.toggle("pending", p);
+  el.textContent = text || (p ? (STATIC ? "● 저장 안 된 변경 있음" : "저장 중…") : !ready ? "불러오는 중…" : STATIC && !canEdit() ? `최종 수정 ${be.updatedText()}` : "✓ 저장됨");
+  $("#bSave").disabled = !p;
 }
 let toastT;
 function toast(msg) {
@@ -685,11 +877,15 @@ function toast(msg) {
 
 /* ───────── 저장 / 메뉴 / 대화상자 ───────── */
 async function doSave() {
-  if (!STATIC || !be.isDirty()) return;
-  const was = be.loadedCount(), now = be.totalRows();
-  if (was >= 20 && now < was * 0.7 && !confirm(`전체 행 수가 ${was.toLocaleString()}행에서 ${now.toLocaleString()}행으로 크게 줄었습니다.\n\n기존 내용이 사라지는 것이 아닌지 확인하세요. 정말 저장할까요?`)) return;
+  if (!STATIC) return;
+  const dirtyBes = [beC, beS].filter((b) => b?.isDirty?.());
+  if (!dirtyBes.length) return;
+  for (const b of dirtyBes) {   // 변경이 있는 쪽(계약시트 / 매출시트)을 모두 저장
+    const was = b.loadedCount(), now = b.totalRows();
+    if (was >= 20 && now < was * 0.7 && !confirm(`전체 행 수가 ${was.toLocaleString()}행에서 ${now.toLocaleString()}행으로 크게 줄었습니다.\n\n기존 내용이 사라지는 것이 아닌지 확인하세요. 정말 저장할까요?`)) return;
+  }
   $("#bSave").disabled = true; setSync(true, "저장 중…");
-  try { await be.save(); toast("저장되었습니다. 다른 사람 화면에는 1~2분 뒤 반영됩니다."); }
+  try { for (const b of dirtyBes) await b.save(); toast("저장되었습니다. 다른 사람 화면에는 1~2분 뒤 반영됩니다."); setSync(false); }
   catch (e) { toast(e.message); setSync(true); $("#bSave").disabled = false; }
 }
 $("#bSave").onclick = doSave;
@@ -701,16 +897,16 @@ document.addEventListener("click", (e) => { if (!menu.contains(e.target)) menu.c
 menu.addEventListener("click", (e) => {
   const a = e.target.closest("button")?.dataset.act; if (!a) return;
   menu.classList.add("hidden");
-  ({ edit: toggleEdit, import: dlgImport, export: doExport })[a]();
+  ({ edit: toggleEdit, import: dlgImport, export: doExport, delmonth: deleteMonth })[a]();
 });
 function openDlg(html) { dlgBody.innerHTML = html; if (!dlg.open) dlg.showModal(); }
 dlgBody.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) dlg.close(); });
 const actions = (extra = "") => `<div class="dlg-actions">${extra}<button type="button" class="btn" data-close>닫기</button></div>`;
 
 function toggleEdit() {
-  if (be.hasToken()) {
-    if (be.isDirty() && !confirm("저장하지 않은 변경이 있습니다. 그래도 수정 모드를 끌까요?")) return;
-    be.setToken(""); location.reload(); return;
+  if (beC.hasToken()) {
+    if (anyDirty() && !confirm("저장하지 않은 변경이 있습니다. 그래도 수정 모드를 끌까요?")) return;
+    beC.setToken(""); location.reload(); return;
   }
   openDlg(`<h2>수정 모드 켜기</h2>
     <p class="muted" style="margin:0">GitHub 에서 발급한 토큰(저장소 <code>${esc(REPO.owner)}/${esc(REPO.repo)}</code> 의 Contents 읽기·쓰기 권한)을 붙여넣으세요. 토큰은 이 브라우저에만 저장되고, 저장소에는 올라가지 않습니다. 발급 방법은 README.md 를 참고하세요.</p>
@@ -719,7 +915,7 @@ function toggleEdit() {
   $("#tok").onclick = async () => {
     const t = $("#tk").value.trim(); if (!t) return;
     $("#terr").textContent = "확인 중…";
-    try { await be.verifyToken(t); be.setToken(t); location.reload(); } catch (e) { $("#terr").textContent = e.message; }
+    try { await beC.verifyToken(t); beC.setToken(t); location.reload(); } catch (e) { $("#terr").textContent = e.message; }
   };
 }
 
@@ -754,7 +950,7 @@ function dlgImport() {
         if (!confirm(`${ids.length}개 시트의 기존 데이터를 삭제하고 엑셀 내용으로 교체합니다. 진행할까요?`)) return;
         $("#xgo").disabled = true;
         try {
-          for (const id of ids) { await be.replaceAll(id, res[id]); }
+          for (const id of ids) { await beC.replaceAll(id, res[id]); }
           $("#xerr").textContent = ""; dlg.close(); toast("가져왔습니다. 상단 [저장] 버튼을 눌러 반영하세요.");
         } catch (err) { $("#xerr").textContent = "가져오기 실패: " + (err.code || err.message); $("#xgo").disabled = false; }
       };

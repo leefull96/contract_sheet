@@ -55,7 +55,7 @@ export async function createBackend(role = "admin") {
     },
     async addRows(sid, rows) {
       let max = 0; for (const id of data[sid].keys()) max = Math.max(max, seqOf(id));
-      const ids = rows.map((d, i) => { const id = rowId(max + 1 + i); data[sid].set(id, { ...d, _o: max + 1 + i }); return id; });
+      const ids = rows.map((d, i) => { const id = rowId(max + 1 + i); data[sid].set(id, { ...d, _o: d._o ?? max + 1 + i }); return id; });
       emit(sid); return ids;
     },
     async deleteRows(sid, ids) { ids.forEach((i) => data[sid].delete(i)); emit(sid); },

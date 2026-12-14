@@ -15,17 +15,24 @@
 <!-- 앱 -->
 <section id="app" class="hidden">
   <header class="top">
-    <div class="brand">FVS 계약 검수시트</div>
-    <nav id="tabs"></nav>
+    <div class="brand">FVS</div>
+    <nav id="sections"></nav>
     <div class="spacer"></div>
     <span id="sync" class="sync">불러오는 중…</span>
     <span id="who" class="who"></span>
     <button class="btn sm" id="bMenu" title="메뉴">⋯</button>
   </header>
+  <div class="subnav"><nav id="ytabs" class="hidden"></nav><nav id="tabs"></nav></div>
   <div class="tools">
     <input id="q" class="search" placeholder="전체 검색 (회원명, 번호, 담당자 …)" type="search">
     <button class="btn sm" id="bFilter">열 필터</button>
     <button class="btn sm" id="bHidden">숨김 열 보기</button>
+    <span class="sep"></span>
+    <button class="btn sm edit-only" id="bRowUp" title="선택한 행 위에 빈 행 추가 (여러 행을 선택하면 그 개수만큼)">행 위에 추가</button>
+    <button class="btn sm edit-only" id="bRowDn" title="선택한 행 아래에 빈 행 추가">행 아래에 추가</button>
+    <button class="btn sm edit-only" id="bColL" title="선택한 열의 왼쪽에 새 열 추가">열 왼쪽에 추가</button>
+    <button class="btn sm edit-only" id="bColR" title="선택한 열의 오른쪽에 새 열 추가">열 오른쪽에 추가</button>
+    <button class="btn sm edit-only" id="bColDel" title="직접 추가한 열만 삭제할 수 있습니다">추가한 열 삭제</button>
     <span class="sep"></span>
     <button class="btn sm edit-only" id="bDel">선택 행 삭제</button>
     <button class="btn sm edit-only" id="bUndo" title="Ctrl+Z">되돌리기</button>
@@ -49,8 +56,9 @@
 <!-- 메뉴 -->
 <div id="menu" class="menu hidden">
   <button data-act="edit" id="mEdit">수정 모드 켜기</button>
-  <button data-act="import" class="admin-only">엑셀 가져오기</button>
+  <button data-act="import" id="mImport" class="admin-only">엑셀 가져오기</button>
   <button data-act="export" class="admin-only">현재 시트 엑셀로 내보내기</button>
+  <button data-act="delmonth" id="mDelMonth" class="admin-only hidden">현재 월 삭제 (빈 시트만)</button>
 </div>
 
 <!-- 대화상자 -->
