@@ -244,7 +244,9 @@ function updateFoot() {
 }
 
 /* ───────── 레이아웃(헤더) ───────── */
+let refundK = null;   // 매출시트: 이 열의 값이 음수(환불)이면 행 전체를 빨갛게 칠한다
 function layout() {
+  refundK = section.cur === "sales" ? S.cols.find((c) => c.label === "매출액")?.k ?? null : null;
   vcols = S.cols.filter((c) => showHidden || !c.hidden);
   const fi = vcols.findIndex((c) => c.label === "회원명");
   frozenN = innerWidth < 900 ? 0 : fi >= 0 ? fi + 1 : 0;
@@ -327,8 +329,9 @@ function renderRows() {
       if (active) cls += " sel";
       if (col.type === "select" && ed && !v) cls += " caret";
       let paint = col.bg ? `background:${col.bg};` : "";
-      const tag = row.d._c === "r" ? TAGS.r : TAGS[row.d[SK + col.k]];
-      if (tag && (row.d._c === "r" || tagOk(row.d[SK + col.k], col))) paint = `background:${tag.bg};color:${tag.fg};font-weight:700;`;
+      const refund = row.d._c === "r" || (refundK && Number(row.d[refundK]) < 0);
+      const tag = refund ? TAGS.r : TAGS[row.d[SK + col.k]];
+      if (tag && (refund || tagOk(row.d[SK + col.k], col))) paint = `background:${tag.bg};color:${tag.fg};font-weight:700;`;
       const style = `width:${col.w}px;${paint}${c < frozenN ? `left:${offs[c]}px` : ""}`;
       const inner = active && ed ? `${esc(display(col, v))}<input class="ed ghost" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="셀 입력">` : esc(display(col, v));
       h += `<div class="${cls}" data-r="${r}" data-c="${c}" style="${style}">${inner}</div>`;
@@ -479,6 +482,13 @@ grid.addEventListener("keydown", (e) => {
       } else { commitEdit(); move(e.key === "ArrowDown" ? 1 : -1, 0); }
     }
     return;
+  }
+  if (e.code === "Space" && !e.altKey && (e.shiftKey !== meta) && sel) {   // Shift+Space: 행 전체 선택 / Ctrl+Space: 열 전체 선택
+    e.preventDefault();
+    const rg = selRange();
+    if (e.shiftKey) sel = { ar: rg.r1, ac: 0, fr: rg.r2, fc: vcols.length - 1 };
+    else sel = { ar: 0, ac: rg.c1, fr: Math.max(0, view.length - 1), fc: rg.c2 };
+    renderRows(); return;
   }
   if (meta) {
     const k = e.key.toLowerCase();
